@@ -70,6 +70,8 @@ class SettingsStore(private val context: Context) {
         val MIN_STOP_FLOOR_PCT = doublePreferencesKey("min_stop_floor_pct")
         val ONLY_PRIME_SESSIONS_ALERT = booleanPreferencesKey("only_prime_sessions_alert")
         val BLOCK_NY_OPEN_WHIPSAW = booleanPreferencesKey("block_ny_open_whipsaw")
+        val DAILY_SWAP_USD_PER_OZ = doublePreferencesKey("daily_swap_usd_per_oz")
+        val IS_SWAP_FREE = booleanPreferencesKey("is_swap_free")
     }
 
     private fun finiteDouble(raw: Double?, fallback: Double, min: Double, max: Double): Double {
@@ -111,7 +113,9 @@ class SettingsStore(private val context: Context) {
             quietEndHourWib = (p[Keys.QUIET_END_WIB] ?: 7).coerceIn(0, 23),
             minStopFloorPct = finiteDouble(p[Keys.MIN_STOP_FLOOR_PCT], 0.27, 0.0, 2.0),
             onlyPrimeSessionsAlert = p[Keys.ONLY_PRIME_SESSIONS_ALERT] ?: false,
-            blockNyOpenWhipsaw = p[Keys.BLOCK_NY_OPEN_WHIPSAW] ?: true
+            blockNyOpenWhipsaw = p[Keys.BLOCK_NY_OPEN_WHIPSAW] ?: true,
+            dailySwapUsdPerOz = finiteDouble(p[Keys.DAILY_SWAP_USD_PER_OZ], 0.08, 0.0, 5.0),
+            isSwapFree = p[Keys.IS_SWAP_FREE] ?: false
         )
     }
 
@@ -155,6 +159,8 @@ class SettingsStore(private val context: Context) {
             p[Keys.MIN_STOP_FLOOR_PCT] = finiteDouble(next.minStopFloorPct, 0.27, 0.0, 2.0)
             p[Keys.ONLY_PRIME_SESSIONS_ALERT] = next.onlyPrimeSessionsAlert
             p[Keys.BLOCK_NY_OPEN_WHIPSAW] = next.blockNyOpenWhipsaw
+            p[Keys.DAILY_SWAP_USD_PER_OZ] = finiteDouble(next.dailySwapUsdPerOz, 0.08, 0.0, 5.0)
+            p[Keys.IS_SWAP_FREE] = next.isSwapFree
         }
     }
 

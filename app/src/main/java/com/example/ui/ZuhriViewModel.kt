@@ -351,6 +351,7 @@ class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
                     calResM15.wasSkippedAnomaly -> sourceH1
                     else -> BasisCalibrator.applyOffset(sourceH1, calResM15.offsetUsd)
                 }
+                val effectiveDailySwap = if (cfg.isSwapFree) 0.0 else cfg.dailySwapUsdPerOz.coerceIn(0.0, 5.0)
                 val rawReport = BacktestEngine.run(
                     candlesM15 = calM15,
                     candlesH1 = calH1,
@@ -370,7 +371,9 @@ class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
                     useOrthogonalV2 = preset == BacktestPreset.ORTHOGONAL_V2,
                     useAcademicV3 = preset == BacktestPreset.ACADEMIC_V3,
                     useAllEnginesRecap = preset == BacktestPreset.ALL_ENGINES_RECAP,
-                    useAtrTrailingStop = useAtrTrail
+                    useTop5Proven = preset == BacktestPreset.TOP5_PROVEN,
+                    useAtrTrailingStop = useAtrTrail,
+                    dailySwapUsdPerOz = effectiveDailySwap
                 )
                 if (calResM15.wasSkippedAnomaly) {
                     rawReport.copy(
@@ -418,4 +421,8 @@ class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { repo.saveHypothesisRegistry(emptyList()) }
         }
     }
+
+    fun warmupM15CacheSize(): Int = maxOf(app.repository.warmupM15Cache.size, snapshot.value.candlesM15.size)
+
+    fun warmupH1CacheSize(): Int = maxOf(app.repository.warmupH1Cache.size, snapshot.value.candlesH1.size)
 }

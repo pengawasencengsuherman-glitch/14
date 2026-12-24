@@ -6,6 +6,7 @@ import com.example.core.AdaptiveWeightTracker
 import com.example.core.ApexDirection
 import com.example.core.ApexQuantEngine
 import com.example.core.ApexQuantSignal
+import com.example.core.AppHealthMonitor
 import com.example.core.AuditLogItem
 import com.example.core.ChronoFixSignal
 import com.example.core.OrthogonalEngineSignal
@@ -100,7 +101,8 @@ class ZuhriRepository(
     private val database: VaultDatabase,
     private val settingsStore: SettingsStore,
     private val notifier: SignalNotifier,
-    private val cacheDir: File? = null
+    private val cacheDir: File? = null,
+    private val exportCacheDir: File? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val loopLock = Any()
@@ -157,8 +159,17 @@ class ZuhriRepository(
     private var cachedV2Signals: List<OrthogonalEngineSignal> = emptyList()
     private var cachedV3Signals: List<AcademicEngineSignal> = emptyList()
     private var lastLoggedResearchKey: String? = null
+    private var lastNotifiedResearchKey: String? = null
     private var lastEngineEvalBasisOffset = 0.0
     private var lastEngineEvalMacroTs = 0L
+    @Volatile
+    private var lastHeartbeatRecordMs: Long = 0L
+    @Volatile
+    private var lastMaintenanceRunMs: Long = 0L
+    @Volatile
+    private var lastH1CachePersistMs: Long = 0L
+    @Volatile
+    private var lastM15CachePersistMs: Long = 0L
 
     @Volatile
     private var currentConfig: EngineConfig = EngineConfig()
@@ -195,6 +206,7 @@ class ZuhriRepository(
         scope.launch {
             settingsStore.configFlow.collect { cfg ->
                 currentConfig = cfg
+                AppHealthMonitor.setServiceEnabledMirror(cfg.serviceEnabled)
             }
         }
         initJob = scope.launch {
@@ -277,6 +289,10 @@ class ZuhriRepository(
                 }
 
                 try {
+                    if (now - lastHeartbeatRecordMs >= 60_000L) {
+                        lastHeartbeatRecordMs = now
+                        AppHealthMonitor.recordHeartbeat(now)
+                    }
                     settingsStore.checkAndRollDailyKey(MarketSessionClock.nyDayKey(now))
                     tickQuote()
                     recomputeEngineState(System.currentTimeMillis())
@@ -310,6 +326,7 @@ class ZuhriRepository(
                     ) {
                         bootstrapWarmupVault()
                     }
+                    runLongevityMaintenanceIfNeeded(now)
                 } catch (e: Exception) {
                     _snapshot.update { it.copy(lastError = e.message ?: "Gangguan sinkronisasi candle") }
                 }
@@ -566,23 +583,34 @@ class ZuhriRepository(
                 ohlcvSource = m15Res?.second ?: m5Res?.second ?: h1Res?.second ?: curr.ohlcvSource
             )
         }
-        // Keep 60-day warmup backtest caches fresh with incoming live M15 & H1 bars
+        // Keep 60-day warmup backtest caches fresh with incoming live M15 & H1 bars (throttled disk write)
+        val nowPersist = System.currentTimeMillis()
         m15Res?.first?.takeIf { it.isNotEmpty() }?.let { freshM15 ->
             if (warmupM15Cache.isNotEmpty()) {
-                warmupM15Cache = (warmupM15Cache + freshM15)
+                val mergedM15 = (warmupM15Cache + freshM15)
                     .associateBy { it.timestampMs }
                     .values
                     .sortedBy { it.timestampMs }
                     .takeLast(2500)
+                warmupM15Cache = mergedM15
+                if (nowPersist - lastM15CachePersistMs >= 30L * 60_000L) {
+                    lastM15CachePersistMs = nowPersist
+                    saveWarmupCacheToDisk("warmup_m15_cache.json", mergedM15)
+                }
             }
         }
         h1Res?.first?.takeIf { it.isNotEmpty() }?.let { freshH1 ->
             if (warmupH1Cache.isNotEmpty()) {
-                warmupH1Cache = (warmupH1Cache + freshH1)
+                val mergedH1 = (warmupH1Cache + freshH1)
                     .associateBy { it.timestampMs }
                     .values
                     .sortedBy { it.timestampMs }
                     .takeLast(6000)
+                warmupH1Cache = mergedH1
+                if (nowPersist - lastH1CachePersistMs >= 30L * 60_000L) {
+                    lastH1CachePersistMs = nowPersist
+                    saveWarmupCacheToDisk("warmup_h1_cache.json", mergedH1)
+                }
             }
         }
     }
@@ -1045,6 +1073,9 @@ class ZuhriRepository(
             val researchConsensusLabel = researchOut.label
             if (researchOut.auditLogDetail != null) {
                 logAudit("INFO", "[SHADOW V2/V3] $researchConsensusLabel", researchOut.auditLogDetail)
+            }
+            if (config.notifyOnConfluence && researchOut.notifyTitle != null && researchOut.notifyBody != null) {
+                notifier.notifyTradeMilestone(researchOut.notifyTitle, researchOut.notifyBody)
             }
 
             if (shouldEvalCompanions) {
@@ -1740,11 +1771,31 @@ class ZuhriRepository(
         return Triple(fallback?.first, fallback?.second, fallback?.third)
     }
 
+    private suspend fun runLongevityMaintenanceIfNeeded(nowMs: Long) {
+        if (lastMaintenanceRunMs > 0L && nowMs - lastMaintenanceRunMs < 24L * 60L * 60_000L) return
+        lastMaintenanceRunMs = nowMs
+        var prunedFiles = 0
+        withContext(Dispatchers.IO) {
+            runCatching { database.signalDao().pruneOldestClosed() }
+            runCatching { database.auditLogDao().pruneOldest() }
+            val dirs = buildList {
+                exportCacheDir?.let { add(File(it, "exports")) }
+                cacheDir?.let { add(File(it, "exports")) }
+            }
+            if (dirs.isNotEmpty()) {
+                prunedFiles = AppHealthMonitor.pruneStaleExportFiles(dirs, nowMs = nowMs)
+            }
+        }
+        AppHealthMonitor.recordMaintenance(prunedFiles, nowMs)
+    }
+
     private data class ResearchShadowResult(
         val v2Signals: List<OrthogonalEngineSignal>,
         val v3Signals: List<AcademicEngineSignal>,
         val label: String,
-        val auditLogDetail: String?
+        val auditLogDetail: String?,
+        val notifyTitle: String? = null,
+        val notifyBody: String? = null
     )
 
     private fun evaluateResearchShadow(
@@ -1792,10 +1843,19 @@ class ZuhriRepository(
             else parts.joinToString(" · ") + " (H1 shadow)"
         }
         var auditDetail: String? = null
+        var notifyTitle: String? = null
+        var notifyBody: String? = null
         if (ready) {
             val latestH1Ts = evalH1Research.last().timestampMs
             val actionableV3 = v3.filter { it.isActionable }
             val ewmacSig = actionableV3.firstOrNull { it.engineName == AcademicQuantEngines.NAME_EWMAC }
+            val v3Buy = actionableV3.count { it.direction == ApexDirection.BUY }
+            val v3Sell = actionableV3.count { it.direction == ApexDirection.SELL }
+            val v3ConsDir = when {
+                v3Buy >= 2 && v3Sell == 0 -> ApexDirection.BUY
+                v3Sell >= 2 && v3Buy == 0 -> ApexDirection.SELL
+                else -> null
+            }
             val v2Buy = v2.count { it.isActionable && it.direction == ApexDirection.BUY }
             val v2Sell = v2.count { it.isActionable && it.direction == ApexDirection.SELL }
             val shouldLog = ewmacSig != null || actionableV3.size >= 2 || v2Buy >= 3 || v2Sell >= 3
@@ -1807,7 +1867,25 @@ class ZuhriRepository(
                         v2.filter { it.isActionable }.map { "${it.engineName} ${it.direction.label}" }
                     ).joinToString(", ")
             }
+            val notifyKey = "$latestH1Ts|${ewmacSig?.direction?.name ?: "N"}|${v3ConsDir?.name ?: "N"}"
+            if ((ewmacSig != null || v3ConsDir != null) && notifyKey != lastNotifiedResearchKey) {
+                lastNotifiedResearchKey = notifyKey
+                val lead = ewmacSig ?: actionableV3.firstOrNull { it.direction == v3ConsDir }
+                if (lead != null) {
+                    val tag = when {
+                        ewmacSig != null && v3ConsDir != null -> "EWMAC-C + Konsensus V3 (${max(v3Buy, v3Sell)}/3)"
+                        ewmacSig != null -> "EWMAC-C V1 (Riset V3)"
+                        else -> "Konsensus V3 (${max(v3Buy, v3Sell)}/3)"
+                    }
+                    notifyTitle = "[SHADOW H1] $tag ${lead.direction.label}"
+                    notifyBody = String.format(
+                        Locale.US,
+                        "Paper shadow (V1 tidak terganggu): Entry ~%.2f · SL %.2f · TP1 %.2f · Net %.2fR.",
+                        lead.entryPrice, lead.stopLoss, lead.tp1Price, lead.netRr
+                    )
+                }
+            }
         }
-        return ResearchShadowResult(v2, v3, label, auditDetail)
+        return ResearchShadowResult(v2, v3, label, auditDetail, notifyTitle, notifyBody)
     }
 }

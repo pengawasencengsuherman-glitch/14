@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.BacktestEngine
 import com.example.core.BacktestHypothesisRecord
@@ -426,7 +427,7 @@ fun CalculatorScreen(
                         listOf(BacktestPreset.BASELINE, BacktestPreset.SL_FLOOR_TRI),
                         listOf(BacktestPreset.NO_NY_WHIPSAW, BacktestPreset.SELECTIVE_CORE),
                         listOf(BacktestPreset.ORTHOGONAL_V2, BacktestPreset.ACADEMIC_V3),
-                        listOf(BacktestPreset.ALL_ENGINES_RECAP)
+                        listOf(BacktestPreset.ALL_ENGINES_RECAP, BacktestPreset.TOP5_PROVEN)
                     ).forEach { rowPresets ->
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                             rowPresets.forEach { preset ->
@@ -604,6 +605,18 @@ fun CalculatorScreen(
                                             ),
                                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
                                             color = IceCyan
+                                        )
+                                        Text(
+                                            text = String.format(
+                                                Locale.US,
+                                                "B:%d (%+.1fR · PF %.2f) | S:%d (%+.1fR · PF %.2f)",
+                                                e.buyTrades, e.buyNetR, e.buyPf,
+                                                e.sellTrades, e.sellNetR, e.sellPf
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                            color = if (e.buyNetR > 0 && e.sellNetR < 0) AmberGate else InkSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     Column(horizontalAlignment = Alignment.End) {

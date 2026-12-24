@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.core.AppHealthMonitor
 import com.example.core.AuditLogItem
 import com.example.core.BackupSerializer
 import com.example.core.CsvSanitizer
@@ -122,6 +123,8 @@ fun ControlScreen(
     onExportBackupJson: ((String) -> Unit) -> Unit,
     onImportBackupJson: (String, (Result<Int>) -> Unit) -> Unit,
     onExportAllCsv: ((List<TradingSignal>) -> Unit) -> Unit = { cb -> cb(signals) },
+    warmupM15Count: Int = snapshot.candlesM15.size,
+    warmupH1Count: Int = snapshot.candlesH1.size,
     onOpenBlueprint: () -> Unit
 ) {
     val exportContext = LocalContext.current
@@ -406,6 +409,42 @@ fun ControlScreen(
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
+                SettingToggleRow(
+                    title = "Akun Swap-Free (Syariah / $0 Menginap)",
+                    subtitle = if (config.isSwapFree) {
+                        "Aktif: backtest memakai swap $0.00/oz/hari (tetap potong spread, komisi & slippage)."
+                    } else {
+                        String.format(Locale.US, "Nonaktif: backtest memotong swap menginap $%.2f/oz/hari.", config.dailySwapUsdPerOz)
+                    },
+                    checked = config.isSwapFree,
+                    testTag = "swap_free_toggle_switch",
+                    onCheckedChange = { free -> onUpdateConfig { it.copy(isSwapFree = free) } }
+                )
+                if (!config.isSwapFree) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = String.format(Locale.US, "Swap Menginap Harian ($/oz/hari · aktif: $%.2f)", config.dailySwapUsdPerOz),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = InkTertiary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(0.0 to "$0.00", 0.05 to "$0.05", 0.08 to "$0.08★", 0.12 to "$0.12", 0.20 to "$0.20").forEach { (rate, label) ->
+                            val selected = abs(config.dailySwapUsdPerOz - rate) < 0.005
+                            BrokerChip(
+                                label = label,
+                                selected = selected,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("swap_rate_chip_${(rate * 100).toInt()}")
+                            ) {
+                                onUpdateConfig { it.copy(dailySwapUsdPerOz = rate) }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = String.format(Locale.US, "Koreksi Spread Ekstra Broker (aktif: +$%.2f)", config.brokerSpreadOffsetUsd),
                     style = MaterialTheme.typography.labelSmall,
@@ -590,6 +629,96 @@ fun ControlScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // 4b. APK Longevity & Diagnostics Health Card (24/5)
+        item {
+            var healthTick by remember { mutableStateOf(0) }
+            val health = remember(nowTickMs, healthTick) { AppHealthMonitor.snapshot() }
+            val hasCrash = health.lastCrashTimestampMs > 0L && health.lastCrashSummary.isNotBlank()
+            val hbAgoSec = if (health.lastHeartbeatMs > 0L) ((nowTickMs - health.lastHeartbeatMs).coerceAtLeast(0L) / 1000L) else -1L
+            val hbOk = hbAgoSec in 0L..1200L || !config.serviceEnabled
+            TerminalCard(
+                borderColor = when {
+                    hasCrash -> CrimsonSell.copy(alpha = 0.65f)
+                    !hbOk -> AmberGate.copy(alpha = 0.55f)
+                    else -> EmeraldBuy.copy(alpha = 0.4f)
+                }
+            ) {
+                SectionHeader(
+                    title = "Kesehatan & Ketahanan APK (24/5)",
+                    badge = when {
+                        hasCrash -> "CRASH LOG"
+                        config.serviceEnabled && hbOk -> "SEHAT"
+                        !config.serviceEnabled -> "STANDBY"
+                        else -> "CEK"
+                    },
+                    badgeColor = when {
+                        hasCrash -> CrimsonSell
+                        config.serviceEnabled && hbOk -> EmeraldBuy
+                        else -> AmberGate
+                    }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    HealthMetricRow(
+                        label = "Heartbeat Watchdog (15 mnt)",
+                        value = if (health.lastHeartbeatMs > 0L) {
+                            "${MarketSessionClock.formatWibTime(health.lastHeartbeatMs)} (${hbAgoSec} dtk lalu)"
+                        } else "Menunggu sinkronisasi"
+                    )
+                    HealthMetricRow(
+                        label = "Auto-Restart OS / OEM",
+                        value = "${health.autoRestartCount}× pulih otomatis"
+                    )
+                    HealthMetricRow(
+                        label = "Cache Warmup M15 / H1",
+                        value = "$warmupM15Count M15 · $warmupH1Count H1 bar"
+                    )
+                    HealthMetricRow(
+                        label = "Higiene DB & File Export",
+                        value = "≤2.000 closed (OPEN aman) · ${health.prunedExportsCount} tmp dibersihkan"
+                    )
+                    HealthMetricRow(
+                        label = "Vault Crash Lokal",
+                        value = if (hasCrash) {
+                            "${MarketSessionClock.formatWibShortDateTime(health.lastCrashTimestampMs)}"
+                        } else "Bersih (0 crash tercatat)"
+                    )
+                }
+                if (hasCrash) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(CrimsonDim.copy(alpha = 0.45f))
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = health.lastCrashSummary,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                            color = CrimsonSell,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            AppHealthMonitor.clearCrashLog()
+                            healthTick++
+                        },
+                        border = BorderStroke(1.dp, CrimsonSell.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("clear_crash_log_button")
+                    ) {
+                        Text("Bersihkan Log Crash", color = CrimsonSell, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -862,6 +991,29 @@ private fun SettingToggleRow(
                 uncheckedThumbColor = InkSecondary,
                 uncheckedTrackColor = HairlineBorder
             )
+        )
+    }
+}
+
+@Composable
+private fun HealthMetricRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(ElevatedGraphite)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = InkSecondary)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+            color = InkPrimary,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

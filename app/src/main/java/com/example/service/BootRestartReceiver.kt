@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.example.ZuhriApp
+import com.example.core.AppHealthMonitor
 import com.example.data.local.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,8 +36,16 @@ class BootRestartReceiver : BroadcastReceiver() {
             try {
                 val store = (appContext as? ZuhriApp)?.settingsStore ?: SettingsStore(appContext)
                 val enabled = store.configFlow.first().serviceEnabled
+                AppHealthMonitor.setServiceEnabledMirror(enabled)
                 if (enabled) {
+                    if (action == ACTION_WATCHDOG_RESTART) {
+                        AppHealthMonitor.recordAutoRestart()
+                    } else {
+                        AppHealthMonitor.recordHeartbeat()
+                    }
                     ZuhriSignalService.start(appContext)
+                } else {
+                    ZuhriSignalService.cancelWatchdogAlarm(appContext)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Skipped FGS restart for action=$action due to OS restriction or error", e)

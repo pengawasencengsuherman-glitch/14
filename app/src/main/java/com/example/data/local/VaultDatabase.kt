@@ -32,6 +32,10 @@ interface SignalDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIfAbsent(signals: List<SignalEntity>)
+
+    // Cap closed history at 2,000 rows while strictly preserving all open ACTIVE/EXECUTED signals
+    @Query("DELETE FROM signal_history WHERE status NOT IN ('ACTIVE', 'EXECUTED') AND idempotencyKey NOT IN (SELECT idempotencyKey FROM signal_history WHERE status NOT IN ('ACTIVE', 'EXECUTED') ORDER BY timestampMs DESC LIMIT 2000)")
+    suspend fun pruneOldestClosed(): Int
 }
 
 @Dao

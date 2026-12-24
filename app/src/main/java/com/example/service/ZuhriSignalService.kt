@@ -16,6 +16,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import com.example.ZuhriApp
+import com.example.core.AppHealthMonitor
 
 /**
  * Continuous specialUse Foreground Service (personal sideloaded APK) keeping all 10 orthogonal engines live 24/5
@@ -30,12 +31,33 @@ class ZuhriSignalService : Service() {
         private const val WAKELOCK_TAG = "ZuhriXau:SignalFetch"
         private const val SHORT_WAKELOCK_TIMEOUT_MS = 30_000L
         private const val RESTART_REQUEST_CODE = 4205
+        private const val HEARTBEAT_INTERVAL_MS = 15L * 60_000L
 
         @Volatile
         private var isManuallyStopped: Boolean = false
 
+        fun cancelWatchdogAlarm(context: Context) {
+            try {
+                val restartIntent = Intent(context.applicationContext, BootRestartReceiver::class.java).apply {
+                    action = BootRestartReceiver.ACTION_WATCHDOG_RESTART
+                }
+                val pending = PendingIntent.getBroadcast(
+                    context.applicationContext,
+                    RESTART_REQUEST_CODE,
+                    restartIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                am.cancel(pending)
+                pending.cancel()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to cancel watchdog restart alarm", e)
+            }
+        }
+
         fun start(context: Context) {
             isManuallyStopped = false
+            AppHealthMonitor.setServiceEnabledMirror(true)
             val intent = Intent(context, ZuhriSignalService::class.java).apply {
                 action = ACTION_START
             }
@@ -52,6 +74,8 @@ class ZuhriSignalService : Service() {
 
         fun stop(context: Context) {
             isManuallyStopped = true
+            AppHealthMonitor.setServiceEnabledMirror(false)
+            cancelWatchdogAlarm(context)
             try {
                 context.stopService(Intent(context, ZuhriSignalService::class.java))
             } catch (e: Exception) {
@@ -144,6 +168,8 @@ class ZuhriSignalService : Service() {
         val app = application as ZuhriApp
         if (intent?.action == ACTION_STOP) {
             isManuallyStopped = true
+            AppHealthMonitor.setServiceEnabledMirror(false)
+            cancelWatchdogAlarm(applicationContext)
             unregisterNetworkCallback()
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -151,7 +177,16 @@ class ZuhriSignalService : Service() {
             return START_NOT_STICKY
         }
 
+        if (!AppHealthMonitor.isServiceEnabledMirror() && intent?.action != ACTION_START) {
+            isManuallyStopped = true
+            cancelWatchdogAlarm(applicationContext)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         isManuallyStopped = false
+        AppHealthMonitor.setServiceEnabledMirror(true)
+        AppHealthMonitor.recordHeartbeat()
         val notif = app.notifier.buildStatusNotification(app.repository.snapshot.value)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -175,6 +210,7 @@ class ZuhriSignalService : Service() {
 
         acquireShortWakeLock()
         registerNetworkCallback()
+        scheduleWatchdogRestart(delayMs = HEARTBEAT_INTERVAL_MS)
         app.repository.startEngineLoop()
         return START_STICKY
     }
@@ -182,7 +218,7 @@ class ZuhriSignalService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         // Non-blocking check (never use runBlocking on Main Thread to prevent ANR)
-        if (!isManuallyStopped) {
+        if (!isManuallyStopped && AppHealthMonitor.isServiceEnabledMirror()) {
             scheduleWatchdogRestart(delayMs = 5_000L)
         }
     }
@@ -193,7 +229,8 @@ class ZuhriSignalService : Service() {
         unregisterNetworkCallback()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
-        if (!isManuallyStopped) {
+        if (!isManuallyStopped && AppHealthMonitor.isServiceEnabledMirror()) {
+            scheduleWatchdogRestart(delayMs = HEARTBEAT_INTERVAL_MS)
             val app = application as? ZuhriApp
             app?.notifier?.notifyTradeMilestone(
                 "Service Latar Belakang Dijeda Sistem",
@@ -205,6 +242,9 @@ class ZuhriSignalService : Service() {
     override fun onDestroy() {
         unregisterNetworkCallback()
         releaseWakeLock()
+        if (!isManuallyStopped && AppHealthMonitor.isServiceEnabledMirror()) {
+            scheduleWatchdogRestart(delayMs = 10_000L)
+        }
         super.onDestroy()
     }
 

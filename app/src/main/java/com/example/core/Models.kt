@@ -302,7 +302,9 @@ data class EngineConfig(
     val quietEndHourWib: Int = 7,
     val minStopFloorPct: Double = 0.27,
     val onlyPrimeSessionsAlert: Boolean = false,
-    val blockNyOpenWhipsaw: Boolean = true
+    val blockNyOpenWhipsaw: Boolean = true,
+    val dailySwapUsdPerOz: Double = 0.08,
+    val isSwapFree: Boolean = false
 )
 
 @Immutable

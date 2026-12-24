@@ -481,11 +481,28 @@ object OrthogonalQuantBacktest {
         var maxStreak = 0
         var highCost = 0
         val nets = ArrayList<Double>()
+        var buyTrades = 0
+        var buyNetR = 0.0
+        var buyGrossWin = 0.0
+        var buyGrossLoss = 0.0
+        var sellTrades = 0
+        var sellNetR = 0.0
+        var sellGrossWin = 0.0
+        var sellGrossLoss = 0.0
 
-        fun add(res: SimResult, exitIdx: Int) {
+        fun add(res: SimResult, exitIdx: Int, dirInt: Int = 1) {
             busyUntilIdx = exitIdx
             nets.add(res.netR)
             netR += res.netR
+            if (dirInt >= 0) {
+                buyTrades++
+                buyNetR += res.netR
+                if (res.netR > 0.0) buyGrossWin += res.netR else buyGrossLoss += abs(res.netR)
+            } else {
+                sellTrades++
+                sellNetR += res.netR
+                if (res.netR > 0.0) sellGrossWin += res.netR else sellGrossLoss += abs(res.netR)
+            }
             if (netR > peakR) peakR = netR
             val dd = peakR - netR
             if (dd > maxDdR) maxDdR = dd
@@ -502,6 +519,20 @@ object OrthogonalQuantBacktest {
                 curStreak++
                 if (curStreak > maxStreak) maxStreak = curStreak
             }
+        }
+
+        fun toDirectionalSplit(): DirectionalSplit {
+            val buyPf = when {
+                buyGrossLoss > 0.0 -> buyGrossWin / buyGrossLoss
+                buyGrossWin > 0.0 -> 99.9
+                else -> 0.0
+            }
+            val sellPf = when {
+                sellGrossLoss > 0.0 -> sellGrossWin / sellGrossLoss
+                sellGrossWin > 0.0 -> 99.9
+                else -> 0.0
+            }
+            return DirectionalSplit(buyTrades, buyNetR, buyPf, sellTrades, sellNetR, sellPf)
         }
 
         fun toRow(): BacktestRow {
@@ -597,6 +628,39 @@ object OrthogonalQuantBacktest {
         dailySwapUsdPerOz: Double = 0.08,
         enforceRolloverSpread: Boolean = true
     ): Pair<BacktestReport, Map<String, List<Double>>> {
+        val (report, rets, _) = runWithSplits(
+            candles = candles,
+            spreadUsd = spreadUsd,
+            slippageUsd = slippageUsd,
+            commissionPerOzUsd = commissionPerOzUsd,
+            maxBarsToHold = maxBarsToHold,
+            gapThresholdMs = gapThresholdMs,
+            useAtrTrailingStop = useAtrTrailingStop,
+            trailAtrMult = trailAtrMult,
+            minConsensusEngines = minConsensusEngines,
+            basisOffsetUsd = basisOffsetUsd,
+            profileLabel = profileLabel,
+            dailySwapUsdPerOz = dailySwapUsdPerOz,
+            enforceRolloverSpread = enforceRolloverSpread
+        )
+        return report to rets
+    }
+
+    internal fun runWithSplits(
+        candles: List<Candle>,
+        spreadUsd: Double = 0.22,
+        slippageUsd: Double = 0.20,
+        commissionPerOzUsd: Double = 0.07,
+        maxBarsToHold: Int = 96,
+        gapThresholdMs: Long = 3L * 60L * 60L * 1000L,
+        useAtrTrailingStop: Boolean = false,
+        trailAtrMult: Double = OrthogonalQuantEngines.DEFAULT_TRAIL_ATR_MULT,
+        minConsensusEngines: Int = 2,
+        basisOffsetUsd: Double = 0.0,
+        profileLabel: String = "V2 Ortogonal",
+        dailySwapUsdPerOz: Double = 0.08,
+        enforceRolloverSpread: Boolean = true
+    ): Triple<BacktestReport, Map<String, List<Double>>, Map<String, DirectionalSplit>> {
         val rawSorted = candles.sortedBy { it.timestampMs }.distinctBy { it.timestampMs }
         val safeBasis = if (basisOffsetUsd.isFinite()) basisOffsetUsd else 0.0
         val sorted = if (abs(safeBasis) in 0.05..150.0) {
@@ -604,13 +668,17 @@ object OrthogonalQuantBacktest {
         } else rawSorted
 
         if (sorted.size <= OrthogonalQuantEngines.MIN_WARMUP_BARS + 5) {
-            return BacktestReport(
-                barsTested = sorted.size,
-                costDragPerTradeR = 0.0,
-                rows = emptyList(),
-                note = "Data historis belum cukup untuk V2 Ortogonal (minimal ${OrthogonalQuantEngines.MIN_WARMUP_BARS + 6} bar; tersedia ${sorted.size}).",
-                profileLabel = profileLabel
-            ) to emptyMap()
+            return Triple(
+                BacktestReport(
+                    barsTested = sorted.size,
+                    costDragPerTradeR = 0.0,
+                    rows = emptyList(),
+                    note = "Data historis belum cukup untuk V2 Ortogonal (minimal ${OrthogonalQuantEngines.MIN_WARMUP_BARS + 6} bar; tersedia ${sorted.size}).",
+                    profileLabel = profileLabel
+                ),
+                emptyMap(),
+                emptyMap()
+            )
         }
 
         val cache = OrthogonalQuantEngines.IndicatorCache(sorted)
@@ -671,7 +739,7 @@ object OrthogonalQuantBacktest {
                     trailAtrMult = trailAtrMult
                 )
                 val exitIdx = entryBarIdx + res.barsHeld
-                acc.add(res, exitIdx)
+                acc.add(res, exitIdx, dirInt)
                 if (!isConsensus && res.exitReason == "GAP_EXIT") gapClosedCount++
                 if (res.costR > 0.50) highCostTrades++
                 costDragSum += res.costR
@@ -683,8 +751,8 @@ object OrthogonalQuantBacktest {
                     else -> "STRADDLE"
                 }
                 if (isConsensus) {
-                    if (seg == "IS") isAcc.add(res, exitIdx)
-                    if (seg == "OOS") oosAcc.add(res, exitIdx)
+                    if (seg == "IS") isAcc.add(res, exitIdx, dirInt)
+                    if (seg == "OOS") oosAcc.add(res, exitIdx, dirInt)
                 }
                 if (tradeLog.size < BacktestEngine.MAX_TRADE_LOG) {
                     val dir = if (dirInt > 0) ApexDirection.BUY else ApexDirection.SELL
@@ -769,7 +837,8 @@ object OrthogonalQuantBacktest {
             gapClosedCount = gapClosedCount
         )
         val returnsByEngine = accums.mapValues { (_, acc) -> acc.nets.toList() } + (consName to consAcc.nets.toList())
-        return report to returnsByEngine
+        val splitsByEngine = accums.mapValues { (_, acc) -> acc.toDirectionalSplit() } + (consName to consAcc.toDirectionalSplit())
+        return Triple(report, returnsByEngine, splitsByEngine)
     }
 
     private const val DAY_MS = 86_400_000L

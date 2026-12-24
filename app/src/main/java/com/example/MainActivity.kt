@@ -490,6 +490,8 @@ private fun TabContentArea(
             onExportBackupJson = viewModel::exportBackupJson,
             onImportBackupJson = viewModel::importBackupJson,
             onExportAllCsv = viewModel::getAllSignalsForCsv,
+            warmupM15Count = viewModel.warmupM15CacheSize(),
+            warmupH1Count = viewModel.warmupH1CacheSize(),
             onOpenBlueprint = { viewModel.setBlueprintSheetVisible(true) }
         )
     }

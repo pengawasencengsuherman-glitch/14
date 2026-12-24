@@ -29,6 +29,16 @@ data class AcademicEngineSignal(
 )
 
 @Immutable
+data class DirectionalSplit(
+    val buyTrades: Int = 0,
+    val buyNetR: Double = 0.0,
+    val buyPf: Double = 0.0,
+    val sellTrades: Int = 0,
+    val sellNetR: Double = 0.0,
+    val sellPf: Double = 0.0
+)
+
+@Immutable
 data class EngineLeaderboardEntry(
     val engineName: String,
     val group: String, // "RISET V3", "V2 ORTO", "LEGACY V1"
@@ -44,7 +54,13 @@ data class EngineLeaderboardEntry(
     val cvar5R: Double,
     val tStat: Double,
     val dsrPct: Double, // Bailey & Lopez de Prado Deflated Sharpe Ratio probability (%)
-    val verdict: String // "TERBUKTI", "MODERAT", "BELUM", "KURANG"
+    val verdict: String, // "TERBUKTI", "MODERAT", "BELUM", "KURANG"
+    val buyTrades: Int = 0,
+    val buyNetR: Double = 0.0,
+    val buyPf: Double = 0.0,
+    val sellTrades: Int = 0,
+    val sellNetR: Double = 0.0,
+    val sellPf: Double = 0.0
 )
 
 @Immutable
@@ -86,6 +102,14 @@ object AcademicQuantEngines {
     const val MIN_RISK_USD = 2.0
 
     val ALL_NAMES: List<String> = listOf(NAME_EWMAC, NAME_VOLTGT, NAME_SESSDRIFT)
+
+    val TOP5_PROVEN_NAMES: Set<String> = setOf(
+        NAME_EWMAC,
+        NAME_SESSDRIFT,
+        OrthogonalQuantEngines.NAME_STRAT_X,
+        OrthogonalQuantEngines.NAME_CHRONO_F,
+        OrthogonalQuantEngines.NAME_SPECTRA_Z
+    )
 
     internal class AcademicCache(val bars: List<Candle>) {
         val n: Int = bars.size
@@ -356,11 +380,28 @@ object AllEnginesRecap {
         var maxStreak = 0
         var highCost = 0
         val nets = ArrayList<Double>()
+        var buyTrades = 0
+        var buyNetR = 0.0
+        var buyGrossWin = 0.0
+        var buyGrossLoss = 0.0
+        var sellTrades = 0
+        var sellNetR = 0.0
+        var sellGrossWin = 0.0
+        var sellGrossLoss = 0.0
 
-        fun add(res: SimRes, exitIdx: Int) {
+        fun add(res: SimRes, exitIdx: Int, dirInt: Int = 1) {
             busyUntilIdx = exitIdx
             nets.add(res.netR)
             netR += res.netR
+            if (dirInt >= 0) {
+                buyTrades++
+                buyNetR += res.netR
+                if (res.netR > 0.0) buyGrossWin += res.netR else buyGrossLoss += abs(res.netR)
+            } else {
+                sellTrades++
+                sellNetR += res.netR
+                if (res.netR > 0.0) sellGrossWin += res.netR else sellGrossLoss += abs(res.netR)
+            }
             if (netR > peakR) peakR = netR
             maxDdR = max(maxDdR, peakR - netR)
             if (res.costR > 0.50) highCost++
@@ -376,6 +417,20 @@ object AllEnginesRecap {
                 curStreak++
                 maxStreak = max(maxStreak, curStreak)
             }
+        }
+
+        fun toDirectionalSplit(): DirectionalSplit {
+            val buyPf = when {
+                buyGrossLoss > 0.0 -> buyGrossWin / buyGrossLoss
+                buyGrossWin > 0.0 -> 99.9
+                else -> 0.0
+            }
+            val sellPf = when {
+                sellGrossLoss > 0.0 -> sellGrossWin / sellGrossLoss
+                sellGrossWin > 0.0 -> 99.9
+                else -> 0.0
+            }
+            return DirectionalSplit(buyTrades, buyNetR, buyPf, sellTrades, sellNetR, sellPf)
         }
 
         fun toRow(): BacktestRow {
@@ -467,17 +522,54 @@ object AllEnginesRecap {
         enforceRolloverSpread: Boolean = true,
         equalUnitRisk: Boolean = false
     ): Pair<BacktestReport, Map<String, List<Double>>> {
+        val (report, rets, _) = runAcademicWithSplits(
+            candles = candles,
+            spreadUsd = spreadUsd,
+            slippageUsd = slippageUsd,
+            commissionPerOzUsd = commissionPerOzUsd,
+            maxBarsToHold = maxBarsToHold,
+            gapThresholdMs = gapThresholdMs,
+            useAtrTrail = useAtrTrail,
+            trailAtrMult = trailAtrMult,
+            basisOffsetUsd = basisOffsetUsd,
+            profileLabel = profileLabel,
+            dailySwapUsdPerOz = dailySwapUsdPerOz,
+            enforceRolloverSpread = enforceRolloverSpread,
+            equalUnitRisk = equalUnitRisk
+        )
+        return report to rets
+    }
+
+    internal fun runAcademicWithSplits(
+        candles: List<Candle>,
+        spreadUsd: Double = 0.22,
+        slippageUsd: Double = 0.20,
+        commissionPerOzUsd: Double = 0.07,
+        maxBarsToHold: Int = 120,
+        gapThresholdMs: Long = 6L * 3_600_000L,
+        useAtrTrail: Boolean = true,
+        trailAtrMult: Double = AcademicQuantEngines.DEFAULT_TRAIL_ATR_MULT,
+        basisOffsetUsd: Double = 0.0,
+        profileLabel: String = "Riset V3",
+        dailySwapUsdPerOz: Double = 0.08,
+        enforceRolloverSpread: Boolean = true,
+        equalUnitRisk: Boolean = false
+    ): Triple<BacktestReport, Map<String, List<Double>>, Map<String, DirectionalSplit>> {
         val raw = candles.sortedBy { it.timestampMs }.distinctBy { it.timestampMs }
         val safeBasis = if (basisOffsetUsd.isFinite()) basisOffsetUsd else 0.0
         val sorted = if (abs(safeBasis) in 0.05..150.0) BasisCalibrator.applyOffset(raw, safeBasis) else raw
         if (sorted.size <= AcademicQuantEngines.MIN_WARMUP_BARS + 5) {
-            return BacktestReport(
-                barsTested = sorted.size,
-                costDragPerTradeR = 0.0,
-                rows = emptyList(),
-                note = "Data historis belum cukup untuk Riset V3 (minimal ${AcademicQuantEngines.MIN_WARMUP_BARS + 6} bar; tersedia ${sorted.size}).",
-                profileLabel = profileLabel
-            ) to emptyMap()
+            return Triple(
+                BacktestReport(
+                    barsTested = sorted.size,
+                    costDragPerTradeR = 0.0,
+                    rows = emptyList(),
+                    note = "Data historis belum cukup untuk Riset V3 (minimal ${AcademicQuantEngines.MIN_WARMUP_BARS + 6} bar; tersedia ${sorted.size}).",
+                    profileLabel = profileLabel
+                ),
+                emptyMap(),
+                emptyMap()
+            )
         }
         val cache = AcademicQuantEngines.AcademicCache(sorted)
         val totalCost = max(0.10, spreadUsd + slippageUsd + commissionPerOzUsd)
@@ -529,7 +621,7 @@ object AllEnginesRecap {
                     size = size
                 )
                 val exitIdx = eb + res.barsHeld
-                acc.add(res, exitIdx)
+                acc.add(res, exitIdx, dirInt)
                 if (!isCons && res.reason == "GAP_EXIT") gapCount++
                 costSum += res.costR
                 costCnt++
@@ -539,8 +631,8 @@ object AllEnginesRecap {
                     else -> "STRADDLE"
                 }
                 if (isCons) {
-                    if (seg == "IS") isAcc.add(res, exitIdx)
-                    if (seg == "OOS") oosAcc.add(res, exitIdx)
+                    if (seg == "IS") isAcc.add(res, exitIdx, dirInt)
+                    if (seg == "OOS") oosAcc.add(res, exitIdx, dirInt)
                 }
                 if (tradeLog.size < BacktestEngine.MAX_TRADE_LOG) {
                     val dir = if (dirInt > 0) ApexDirection.BUY else ApexDirection.SELL
@@ -617,14 +709,20 @@ object AllEnginesRecap {
             sessAcc.name to sessAcc.nets.toList(),
             consAcc.name to consAcc.nets.toList()
         )
-        return report to returnsByEngine
+        val splitsByEngine = mapOf(
+            ewmacAcc.name to ewmacAcc.toDirectionalSplit(),
+            voltgtAcc.name to voltgtAcc.toDirectionalSplit(),
+            sessAcc.name to sessAcc.toDirectionalSplit(),
+            consAcc.name to consAcc.toDirectionalSplit()
+        )
+        return Triple(report, returnsByEngine, splitsByEngine)
     }
 
     /**
      * Apples-to-apples runner for the 7 Legacy V1 engines on the exact same candle series,
      * next-bar-open fill, Bid/Ask spread + rollover 2.5x + swap, exit mode, and hold limit as V2/V3.
      */
-    private fun runLegacyUnifiedWithReturns(
+    private fun runLegacyUnifiedWithSplits(
         candles: List<Candle>,
         spreadUsd: Double,
         slippageUsd: Double,
@@ -636,11 +734,13 @@ object AllEnginesRecap {
         dailySwapUsdPerOz: Double,
         enforceRolloverSpread: Boolean,
         basisOffsetUsd: Double
-    ): Pair<List<BacktestRow>, Map<String, List<Double>>> {
+    ): Triple<List<BacktestRow>, Map<String, List<Double>>, Map<String, DirectionalSplit>> {
         val raw = candles.sortedBy { it.timestampMs }.distinctBy { it.timestampMs }
         val safeBasis = if (basisOffsetUsd.isFinite()) basisOffsetUsd else 0.0
         val sorted = if (abs(safeBasis) in 0.05..150.0) BasisCalibrator.applyOffset(raw, safeBasis) else raw
-        if (sorted.size <= AcademicQuantEngines.MIN_WARMUP_BARS + 5) return emptyList<BacktestRow>() to emptyMap()
+        if (sorted.size <= AcademicQuantEngines.MIN_WARMUP_BARS + 5) {
+            return Triple(emptyList(), emptyMap(), emptyMap())
+        }
 
         val barDurationMs = if (sorted.size >= 4) {
             val diffs = (1 until min(40, sorted.size)).map { sorted[it].timestampMs - sorted[it - 1].timestampMs }
@@ -726,10 +826,14 @@ object AllEnginesRecap {
                     trailMult = trailAtrMult,
                     size = 1.0
                 )
-                acc.add(res, eb + res.barsHeld)
+                acc.add(res, eb + res.barsHeld, d)
             }
         }
-        return accs.values.map { it.toRow() } to accs.mapValues { (_, a) -> a.nets.toList() }
+        return Triple(
+            accs.values.map { it.toRow() },
+            accs.mapValues { (_, a) -> a.nets.toList() },
+            accs.mapValues { (_, a) -> a.toDirectionalSplit() }
+        )
     }
 
     /**
@@ -754,7 +858,7 @@ object AllEnginesRecap {
         val evalLabel = if (preferred === candlesH1) "H1 (${preferred.size} bar)" else "M15 (${preferred.size} bar)"
         val exitLabel = if (useAtrTrailForAll) "ATR Trail ${AcademicQuantEngines.DEFAULT_TRAIL_ATR_MULT}x" else "Fixed TP1 2.0R"
 
-        val (legacyRows, legacyReturns) = runLegacyUnifiedWithReturns(
+        val (legacyRows, legacyReturns, legacySplits) = runLegacyUnifiedWithSplits(
             candles = preferred,
             spreadUsd = spreadUsd,
             slippageUsd = slippageUsd,
@@ -767,7 +871,7 @@ object AllEnginesRecap {
             enforceRolloverSpread = true,
             basisOffsetUsd = basisOffsetUsd
         )
-        val (v2Report, v2Returns) = OrthogonalQuantBacktest.runWithReturns(
+        val (v2Report, v2Returns, v2Splits) = OrthogonalQuantBacktest.runWithSplits(
             candles = preferred,
             spreadUsd = spreadUsd,
             slippageUsd = slippageUsd,
@@ -780,7 +884,7 @@ object AllEnginesRecap {
             dailySwapUsdPerOz = dailySwapUsdPerOz,
             enforceRolloverSpread = true
         )
-        val (v3Report, v3Returns) = runAcademicWithReturns(
+        val (v3Report, v3Returns, v3Splits) = runAcademicWithSplits(
             candles = preferred,
             spreadUsd = spreadUsd,
             slippageUsd = slippageUsd,
@@ -795,6 +899,7 @@ object AllEnginesRecap {
             equalUnitRisk = equalUnitRiskForVolTgt
         )
 
+        val allSplits = legacySplits + v2Splits + v3Splits
         val totalTrials = 17
         val rawRows = ArrayList<Triple<BacktestRow, String, List<Double>>>(totalTrials)
         v3Report.rows.filter { it.engineName in AcademicQuantEngines.ALL_NAMES }.forEach { r ->
@@ -818,6 +923,7 @@ object AllEnginesRecap {
             val tStat = AcademicQuantEngines.computeTStat(xs)
             val dsr = AcademicQuantEngines.computeDeflatedSharpePct(xs, totalTrials, crossVarSr)
             val verdict = classifyVerdict(r.totalTrades, r.totalNetR, r.profitFactor, tStat, dsr)
+            val sp = allSplits[r.engineName] ?: DirectionalSplit()
             EngineLeaderboardEntry(
                 engineName = r.engineName,
                 group = group,
@@ -833,7 +939,13 @@ object AllEnginesRecap {
                 cvar5R = r.cvar5R,
                 tStat = tStat,
                 dsrPct = dsr,
-                verdict = verdict
+                verdict = verdict,
+                buyTrades = sp.buyTrades,
+                buyNetR = sp.buyNetR,
+                buyPf = sp.buyPf,
+                sellTrades = sp.sellTrades,
+                sellNetR = sp.sellNetR,
+                sellPf = sp.sellPf
             )
         }
 

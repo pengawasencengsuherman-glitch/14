@@ -1,0 +1,282 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "da116bec5c3256904b686f733cb3fd1b",
+    "entities": [
+      {
+        "tableName": "signal_history",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`idempotencyKey` TEXT NOT NULL, `timestampMs` INTEGER NOT NULL, `expiresAtMs` INTEGER NOT NULL, `playbookCode` TEXT NOT NULL, `direction` TEXT NOT NULL, `entryPrice` REAL NOT NULL, `stopLoss` REAL NOT NULL, `tp1Price` REAL NOT NULL, `tp2Price` REAL NOT NULL, `netRr` REAL NOT NULL, `grossRr` REAL NOT NULL, `suggestedLots` REAL NOT NULL, `riskPctUsed` REAL NOT NULL, `atrM15` REAL NOT NULL, `spreadAtSignal` REAL NOT NULL, `sRawAtSignal` REAL NOT NULL, `sNormAtSignal` REAL NOT NULL, `regime` TEXT NOT NULL, `session` TEXT NOT NULL, `htfBias` TEXT NOT NULL, `smtState` TEXT NOT NULL, `status` TEXT NOT NULL, `rationale` TEXT NOT NULL, `realizedR` REAL, PRIMARY KEY(`idempotencyKey`))",
+        "fields": [
+          {
+            "fieldPath": "idempotencyKey",
+            "columnName": "idempotencyKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timestampMs",
+            "columnName": "timestampMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "expiresAtMs",
+            "columnName": "expiresAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "playbookCode",
+            "columnName": "playbookCode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "direction",
+            "columnName": "direction",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "entryPrice",
+            "columnName": "entryPrice",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "stopLoss",
+            "columnName": "stopLoss",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tp1Price",
+            "columnName": "tp1Price",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tp2Price",
+            "columnName": "tp2Price",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "netRr",
+            "columnName": "netRr",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "grossRr",
+            "columnName": "grossRr",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "suggestedLots",
+            "columnName": "suggestedLots",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "riskPctUsed",
+            "columnName": "riskPctUsed",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "atrM15",
+            "columnName": "atrM15",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "spreadAtSignal",
+            "columnName": "spreadAtSignal",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sRawAtSignal",
+            "columnName": "sRawAtSignal",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sNormAtSignal",
+            "columnName": "sNormAtSignal",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "regime",
+            "columnName": "regime",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "session",
+            "columnName": "session",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "htfBias",
+            "columnName": "htfBias",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "smtState",
+            "columnName": "smtState",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rationale",
+            "columnName": "rationale",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "realizedR",
+            "columnName": "realizedR",
+            "affinity": "REAL"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "idempotencyKey"
+          ]
+        }
+      },
+      {
+        "tableName": "session_snapshots",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`barTimestampMs` INTEGER NOT NULL, `closePrice` REAL NOT NULL, `atrM15` REAL NOT NULL, `sRaw` REAL NOT NULL, `zDrift` REAL NOT NULL, `vRatio` REAL NOT NULL, `spreadEstimate` REAL NOT NULL, `regime` TEXT NOT NULL, `checksum` TEXT NOT NULL, PRIMARY KEY(`barTimestampMs`))",
+        "fields": [
+          {
+            "fieldPath": "barTimestampMs",
+            "columnName": "barTimestampMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "closePrice",
+            "columnName": "closePrice",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "atrM15",
+            "columnName": "atrM15",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sRaw",
+            "columnName": "sRaw",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "zDrift",
+            "columnName": "zDrift",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "vRatio",
+            "columnName": "vRatio",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "spreadEstimate",
+            "columnName": "spreadEstimate",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "regime",
+            "columnName": "regime",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "checksum",
+            "columnName": "checksum",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "barTimestampMs"
+          ]
+        }
+      },
+      {
+        "tableName": "audit_logs",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `timestampMs` INTEGER NOT NULL, `level` TEXT NOT NULL, `title` TEXT NOT NULL, `detail` TEXT NOT NULL, `checksum` TEXT NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timestampMs",
+            "columnName": "timestampMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "level",
+            "columnName": "level",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "detail",
+            "columnName": "detail",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "checksum",
+            "columnName": "checksum",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'da116bec5c3256904b686f733cb3fd1b')"
+    ]
+  }
+}

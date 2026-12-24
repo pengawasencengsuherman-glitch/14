@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Monochrome gold-bar diamond emblem for Android status bar -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2.5L21,9.5L12,21.5L3,9.5Z M12,5.3L6.2,9.6L12,17.8L17.8,9.6Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,7.8L14.6,10.0L12,13.6L9.4,10.0Z" />
+</vector>

@@ -53,8 +53,15 @@ data class AllEnginesRecapReport(
     val barsM15: Int,
     val barsH1: Int,
     val evaluatedLabel: String,
+    val exitModeLabel: String,
+    val dailySwapUsdPerOz: Double,
     val nTrialsAdjusted: Int,
+    val crossSectionalVarSr: Double,
     val provenCount: Int,
+    val avgCostDragR: Double,
+    val inSampleRow: BacktestRow? = null,
+    val outOfSampleRow: BacktestRow? = null,
+    val trades: List<BacktestTradeRecord> = emptyList(),
     val summary: String
 )
 
@@ -201,11 +208,13 @@ object AcademicQuantEngines {
         return (target / cur).coerceIn(0.35, 1.35)
     }
 
-    /** 3. Overnight Gold Drift Breakout (22-01 UTC aligned with EMA32/128) */
+    /** 3. Overnight Gold Drift Breakout (22-01 UTC aligned with EMA32/128, excluding NY rollover blackout) */
     internal fun dirSessDrift(c: AcademicCache, i: Int): Int {
         if (i < 130) return 0
         val hr = c.hoursUtc[i]
         if (hr != 22 && hr != 23 && hr != 0 && hr != 1) return 0
+        // Veto NY rollover blackout (17:00-18:00 ET overlaps 22:00 UTC in winter when broker spreads spike)
+        if (MarketSessionClock.isNyRolloverBlackout(c.bars[i].timestampMs)) return 0
         var hh = Double.NEGATIVE_INFINITY
         var ll = Double.POSITIVE_INFINITY
         for (k in (i - 12) until i) {
@@ -244,9 +253,14 @@ object AcademicQuantEngines {
 
     /**
      * Bailey & Lopez de Prado (2014) Deflated Sharpe Ratio probability (%).
-     * Corrects observed per-trade Sharpe ratio for skewness, kurtosis, sample length, and multiple testing.
+     * Corrects observed per-trade Sharpe ratio for skewness, kurtosis, sample length,
+     * multiple testing ([nTrials]), and cross-sectional Sharpe variance ([crossSectionalVarSr]).
      */
-    fun computeDeflatedSharpePct(returns: List<Double>, nTrials: Int = 17): Double {
+    fun computeDeflatedSharpePct(
+        returns: List<Double>,
+        nTrials: Int = 17,
+        crossSectionalVarSr: Double? = null
+    ): Double {
         val n = returns.size
         if (n < 10) return 0.0
         val mean = returns.average()
@@ -278,11 +292,25 @@ object AcademicQuantEngines {
             val ntE = max(1.5, nt / exp(1.0))
             val z2a = sqrt(max(1e-6, 2.0 * ln(ntE)))
             val z2 = z2a - (ln(max(1e-6, ln(ntE))) + ln(4.0 * PI)) / (2.0 * z2a)
-            (1.0 / sqrt((n - 1).toDouble())) * ((1.0 - emc) * z1 + emc * z2)
+            val nullVar = 1.0 / (n - 1).toDouble()
+            val effVar = if (crossSectionalVarSr != null && crossSectionalVarSr.isFinite() && crossSectionalVarSr > 0.0) {
+                max(nullVar, crossSectionalVarSr)
+            } else nullVar
+            sqrt(effVar) * ((1.0 - emc) * z1 + emc * z2)
         }
         val denomSq = max(1e-6, 1.0 - skew * sr + ((kurt - 1.0) / 4.0) * sr * sr)
         val z = (sr - sr0) * sqrt((n - 1).toDouble()) / sqrt(denomSq)
         return (0.5 * (1.0 + safeErf(z / sqrt(2.0))) * 100.0).coerceIn(0.0, 100.0)
+    }
+
+    internal fun perTradeSharpe(returns: List<Double>): Double? {
+        val n = returns.size
+        if (n < 10) return null
+        val mean = returns.average()
+        val varSum = returns.sumOf { (it - mean) * (it - mean) }
+        val sd = sqrt(varSum / (n - 1))
+        if (!sd.isFinite() || sd <= 1e-12) return null
+        return mean / sd
     }
 
     private fun safeErf(x: Double): Double {
@@ -392,6 +420,8 @@ object AllEnginesRecap {
         }
     }
 
+    private const val DAY_MS = 86_400_000L
+
     fun runAcademic(
         candles: List<Candle>,
         spreadUsd: Double = 0.22,
@@ -402,8 +432,41 @@ object AllEnginesRecap {
         useAtrTrail: Boolean = true,
         trailAtrMult: Double = AcademicQuantEngines.DEFAULT_TRAIL_ATR_MULT,
         basisOffsetUsd: Double = 0.0,
-        profileLabel: String = "Riset V3"
-    ): BacktestReport {
+        profileLabel: String = "Riset V3",
+        dailySwapUsdPerOz: Double = 0.08,
+        enforceRolloverSpread: Boolean = true,
+        equalUnitRisk: Boolean = false
+    ): BacktestReport = runAcademicWithReturns(
+        candles = candles,
+        spreadUsd = spreadUsd,
+        slippageUsd = slippageUsd,
+        commissionPerOzUsd = commissionPerOzUsd,
+        maxBarsToHold = maxBarsToHold,
+        gapThresholdMs = gapThresholdMs,
+        useAtrTrail = useAtrTrail,
+        trailAtrMult = trailAtrMult,
+        basisOffsetUsd = basisOffsetUsd,
+        profileLabel = profileLabel,
+        dailySwapUsdPerOz = dailySwapUsdPerOz,
+        enforceRolloverSpread = enforceRolloverSpread,
+        equalUnitRisk = equalUnitRisk
+    ).first
+
+    fun runAcademicWithReturns(
+        candles: List<Candle>,
+        spreadUsd: Double = 0.22,
+        slippageUsd: Double = 0.20,
+        commissionPerOzUsd: Double = 0.07,
+        maxBarsToHold: Int = 120,
+        gapThresholdMs: Long = 6L * 3_600_000L,
+        useAtrTrail: Boolean = true,
+        trailAtrMult: Double = AcademicQuantEngines.DEFAULT_TRAIL_ATR_MULT,
+        basisOffsetUsd: Double = 0.0,
+        profileLabel: String = "Riset V3",
+        dailySwapUsdPerOz: Double = 0.08,
+        enforceRolloverSpread: Boolean = true,
+        equalUnitRisk: Boolean = false
+    ): Pair<BacktestReport, Map<String, List<Double>>> {
         val raw = candles.sortedBy { it.timestampMs }.distinctBy { it.timestampMs }
         val safeBasis = if (basisOffsetUsd.isFinite()) basisOffsetUsd else 0.0
         val sorted = if (abs(safeBasis) in 0.05..150.0) BasisCalibrator.applyOffset(raw, safeBasis) else raw
@@ -414,10 +477,11 @@ object AllEnginesRecap {
                 rows = emptyList(),
                 note = "Data historis belum cukup untuk Riset V3 (minimal ${AcademicQuantEngines.MIN_WARMUP_BARS + 6} bar; tersedia ${sorted.size}).",
                 profileLabel = profileLabel
-            )
+            ) to emptyMap()
         }
         val cache = AcademicQuantEngines.AcademicCache(sorted)
         val totalCost = max(0.10, spreadUsd + slippageUsd + commissionPerOzUsd)
+        val extraCost = max(0.0, slippageUsd + commissionPerOzUsd)
         val startIdx = AcademicQuantEngines.MIN_WARMUP_BARS
         val endIdx = sorted.size - 2
         val splitIdx = startIdx + ((endIdx - startIdx) * 60) / 100
@@ -444,10 +508,26 @@ object AllEnginesRecap {
             val dEwmac = AcademicQuantEngines.dirEwmac(cache, i)
             val dVol = AcademicQuantEngines.dirVolTarget(cache, i)
             val dSess = AcademicQuantEngines.dirSessDrift(cache, i)
-            val vScale = AcademicQuantEngines.volScale(cache, i)
+            val vScale = if (equalUnitRisk) 1.0 else AcademicQuantEngines.volScale(cache, i)
 
             fun record(acc: Accum, dirInt: Int, size: Double, isCons: Boolean = false) {
-                val res = simulate(sorted, cache.atr14, eb, dirInt, entry, risk, totalCost, maxBarsToHold, gapThresholdMs, useAtrTrail, trailAtrMult, size)
+                val res = simulate(
+                    sorted = sorted,
+                    atr = cache.atr14,
+                    eb = eb,
+                    dirInt = dirInt,
+                    entryMid = entry,
+                    risk = risk,
+                    spreadUsd = spreadUsd,
+                    extraCostUsd = extraCost,
+                    dailySwapUsdPerOz = max(0.0, dailySwapUsdPerOz),
+                    enforceRolloverSpread = enforceRolloverSpread,
+                    maxBarsToHold = maxBarsToHold,
+                    gapMs = gapThresholdMs,
+                    useTrail = useAtrTrail,
+                    trailMult = trailAtrMult,
+                    size = size
+                )
                 val exitIdx = eb + res.barsHeld
                 acc.add(res, exitIdx)
                 if (!isCons && res.reason == "GAP_EXIT") gapCount++
@@ -507,17 +587,18 @@ object AllEnginesRecap {
         val isRow = isAcc.toRow()
         val oosRow = oosAcc.toRow()
         val mode = if (useAtrTrail) "ATR Trail ${trailAtrMult}x" else "Fixed TP1 2.0R"
+        val unitTag = if (equalUnitRisk) "1.0x R seragam" else "VOLTGT inverse-vol"
         val wf = String.format(
             Locale.US,
             "IS(60%%): %dt WR %.1f%% PF %.2f Net %+.2fR | OOS(40%%): %dt WR %.1f%% PF %.2f Net %+.2fR",
             isRow.totalTrades, isRow.winRatePct, isRow.profitFactor, isRow.totalNetR,
             oosRow.totalTrades, oosRow.winRatePct, oosRow.profitFactor, oosRow.totalNetR
         )
-        return BacktestReport(
+        val report = BacktestReport(
             barsTested = endIdx - startIdx,
             costDragPerTradeR = if (costCnt > 0) costSum / costCnt else 0.0,
             rows = rows,
-            note = "Riset V3 Akademik ($mode · Carver EWMAC + Man AHL Vol-Target + Overnight Drift · nol lookahead · biaya $${String.format(Locale.US, "%.2f", totalCost)}/oz).",
+            note = "Riset V3 ($mode · $unitTag · Bid/Ask simetris · rollover veto & 2.5x · swap $${String.format(Locale.US, "%.2f", dailySwapUsdPerOz)}/hr · biaya $${String.format(Locale.US, "%.2f", totalCost)}/oz).",
             walkForwardSummary = wf,
             inSampleRow = isRow,
             outOfSampleRow = oosRow,
@@ -526,13 +607,136 @@ object AllEnginesRecap {
             profileLabel = profileLabel,
             oosGatePassed = oosRow.totalTrades >= 5 && oosRow.totalNetR > 0.0 && oosRow.profitFactor >= 1.15,
             consensusRowName = "Konsensus V3 ≥2/3",
-            gapClosedCount = gapCount
+            gapClosedCount = gapCount,
+            exitModeLabel = mode,
+            dailySwapUsdPerOz = max(0.0, dailySwapUsdPerOz)
         )
+        val returnsByEngine = mapOf(
+            ewmacAcc.name to ewmacAcc.nets.toList(),
+            voltgtAcc.name to voltgtAcc.nets.toList(),
+            sessAcc.name to sessAcc.nets.toList(),
+            consAcc.name to consAcc.nets.toList()
+        )
+        return report to returnsByEngine
     }
 
     /**
-     * Build unified leaderboard comparing ALL 17 engines (7 Legacy V1 + 7 Orthogonal V2 + 3 Academic V3),
-     * ranked honestly by Deflated Sharpe Ratio / Profit Factor / Net R.
+     * Apples-to-apples runner for the 7 Legacy V1 engines on the exact same candle series,
+     * next-bar-open fill, Bid/Ask spread + rollover 2.5x + swap, exit mode, and hold limit as V2/V3.
+     */
+    private fun runLegacyUnifiedWithReturns(
+        candles: List<Candle>,
+        spreadUsd: Double,
+        slippageUsd: Double,
+        commissionPerOzUsd: Double,
+        maxBarsToHold: Int,
+        gapMs: Long,
+        useAtrTrail: Boolean,
+        trailAtrMult: Double,
+        dailySwapUsdPerOz: Double,
+        enforceRolloverSpread: Boolean,
+        basisOffsetUsd: Double
+    ): Pair<List<BacktestRow>, Map<String, List<Double>>> {
+        val raw = candles.sortedBy { it.timestampMs }.distinctBy { it.timestampMs }
+        val safeBasis = if (basisOffsetUsd.isFinite()) basisOffsetUsd else 0.0
+        val sorted = if (abs(safeBasis) in 0.05..150.0) BasisCalibrator.applyOffset(raw, safeBasis) else raw
+        if (sorted.size <= AcademicQuantEngines.MIN_WARMUP_BARS + 5) return emptyList<BacktestRow>() to emptyMap()
+
+        val barDurationMs = if (sorted.size >= 4) {
+            val diffs = (1 until min(40, sorted.size)).map { sorted[it].timestampMs - sorted[it - 1].timestampMs }
+                .filter { it > 0L }.sorted()
+            diffs.getOrNull(diffs.size / 2) ?: 3_600_000L
+        } else 3_600_000L
+        val atrArr = DoubleArray(sorted.size)
+        if (sorted.isNotEmpty()) {
+            atrArr[0] = max(0.0, sorted[0].high - sorted[0].low)
+            for (k in 1 until sorted.size) {
+                val pc = sorted[k - 1].close
+                val tr = max(sorted[k].high - sorted[k].low, max(abs(sorted[k].high - pc), abs(sorted[k].low - pc)))
+                atrArr[k] = (atrArr[k - 1] * 13.0 + tr) / 14.0
+            }
+        }
+        val extraCost = max(0.0, slippageUsd + commissionPerOzUsd)
+        val startIdx = AcademicQuantEngines.MIN_WARMUP_BARS
+        val endIdx = sorted.size - 2
+
+        val accs = mapOf(
+            "APEX-Q V1" to Accum("APEX-Q V1"),
+            "STRAT-X V1" to Accum("STRAT-X V1"),
+            "PULSE-V V1" to Accum("PULSE-V V1"),
+            "SPECTRA-Z V1" to Accum("SPECTRA-Z V1"),
+            "VORTEX-M V1" to Accum("VORTEX-M V1"),
+            "CHRONO-F V1" to Accum("CHRONO-F V1"),
+            "ENTROPY-K V1" to Accum("ENTROPY-K V1")
+        )
+
+        for (i in startIdx until endIdx) {
+            val eb = i + 1
+            if (gapMs > 0L && (sorted[eb].timestampMs - sorted[i].timestampMs) > gapMs) continue
+            val entry = sorted[eb].open
+            val rawAtr = atrArr[i]
+            if (!rawAtr.isFinite() || rawAtr <= 0.25 || (rawAtr / entry) < 0.00035) continue
+            val risk = max(rawAtr * AcademicQuantEngines.DEFAULT_SL_ATR_MULT, AcademicQuantEngines.MIN_RISK_USD)
+
+            val slice = sorted.subList(max(0, i - 159), i + 1)
+            val closeMs = sorted[i].timestampMs + barDurationMs
+            val quote = LiveQuote(
+                bid = sorted[i].close - spreadUsd / 2.0,
+                ask = sorted[i].close + spreadUsd / 2.0,
+                mid = sorted[i].close,
+                spreadPrice = spreadUsd,
+                quoteTimestampMs = closeMs,
+                receivedAtMs = closeMs,
+                source = FeedSource.CACHE
+            )
+
+            val signals = listOf(
+                "APEX-Q V1" to ApexQuantEngine.evaluate(closeMs, quote, slice, slice, extraCost)?.takeIf { it.isActionable }?.direction,
+                "STRAT-X V1" to StratStructEngine.evaluate(closeMs, quote, slice, slice, extraCost)?.takeIf { it.isActionable }?.direction,
+                "PULSE-V V1" to PulseVolEngine.evaluate(closeMs, quote, slice, slice, extraCost)?.takeIf { it.isActionable }?.direction,
+                "SPECTRA-Z V1" to SpectraQuantEngine.evaluate(closeMs, quote, slice, slice, extraCostPerOzUsd = extraCost)?.takeIf { it.isActionable }?.direction,
+                "VORTEX-M V1" to VortexMicroEngine.evaluate(closeMs, quote, slice, extraCost)?.takeIf { it.isActionable }?.direction,
+                "CHRONO-F V1" to ChronoFixEngine.evaluate(closeMs, quote, slice, extraCostPerOzUsd = extraCost)?.takeIf { it.isActionable }?.direction,
+                "ENTROPY-K V1" to EntropyKalmanEngine.evaluate(closeMs, quote, slice, extraCostPerOzUsd = extraCost).takeIf { it.isActionable }?.direction
+            )
+
+            for ((name, dir) in signals) {
+                val d = when (dir) {
+                    ApexDirection.BUY -> 1
+                    ApexDirection.SELL -> -1
+                    else -> 0
+                }
+                if (d == 0) continue
+                val acc = accs[name] ?: continue
+                if (i <= acc.busyUntilIdx) continue
+                val res = simulate(
+                    sorted = sorted,
+                    atr = atrArr,
+                    eb = eb,
+                    dirInt = d,
+                    entryMid = entry,
+                    risk = risk,
+                    spreadUsd = spreadUsd,
+                    extraCostUsd = extraCost,
+                    dailySwapUsdPerOz = max(0.0, dailySwapUsdPerOz),
+                    enforceRolloverSpread = enforceRolloverSpread,
+                    maxBarsToHold = maxBarsToHold,
+                    gapMs = gapMs,
+                    useTrail = useAtrTrail,
+                    trailMult = trailAtrMult,
+                    size = 1.0
+                )
+                acc.add(res, eb + res.barsHeld)
+            }
+        }
+        return accs.values.map { it.toRow() } to accs.mapValues { (_, a) -> a.nets.toList() }
+    }
+
+    /**
+     * Build unified **apples-to-apples** leaderboard comparing ALL 17 engines
+     * (7 Legacy V1 + 7 Orthogonal V2 + 3 Academic V3) on the exact same candle series,
+     * Bid/Ask spread + rollover 2.5x + overnight swap, exit mode, hold limit, and 1.0x unit risk.
+     * Uses uncapped per-engine return lists and cross-sectional Sharpe variance for DSR.
      */
     fun buildAllEnginesRecap(
         candlesM15: List<Candle>,
@@ -541,81 +745,97 @@ object AllEnginesRecap {
         slippageUsd: Double = 0.20,
         commissionPerOzUsd: Double = 0.07,
         basisOffsetUsd: Double = 0.0,
-        useAtrTrailForV2V3: Boolean = true
+        useAtrTrailForAll: Boolean = true,
+        dailySwapUsdPerOz: Double = 0.08,
+        equalUnitRiskForVolTgt: Boolean = true
     ): AllEnginesRecapReport {
         val preferred = if (candlesH1.size > AcademicQuantEngines.MIN_WARMUP_BARS + 20) candlesH1 else candlesM15
         val gapMs = if (preferred === candlesH1) 6L * 3_600_000L else 3L * 3_600_000L
         val evalLabel = if (preferred === candlesH1) "H1 (${preferred.size} bar)" else "M15 (${preferred.size} bar)"
+        val exitLabel = if (useAtrTrailForAll) "ATR Trail ${AcademicQuantEngines.DEFAULT_TRAIL_ATR_MULT}x" else "Fixed TP1 2.0R"
 
-        val legacy = BacktestEngine.run(
-            candlesM15 = candlesM15,
-            candlesH1 = candlesH1,
+        val (legacyRows, legacyReturns) = runLegacyUnifiedWithReturns(
+            candles = preferred,
             spreadUsd = spreadUsd,
             slippageUsd = slippageUsd,
             commissionPerOzUsd = commissionPerOzUsd,
-            basisOffsetUsd = basisOffsetUsd,
-            profileLabel = "Legacy V1"
+            maxBarsToHold = 120,
+            gapMs = gapMs,
+            useAtrTrail = useAtrTrailForAll,
+            trailAtrMult = AcademicQuantEngines.DEFAULT_TRAIL_ATR_MULT,
+            dailySwapUsdPerOz = dailySwapUsdPerOz,
+            enforceRolloverSpread = true,
+            basisOffsetUsd = basisOffsetUsd
         )
-        val v2 = OrthogonalQuantBacktest.run(
+        val (v2Report, v2Returns) = OrthogonalQuantBacktest.runWithReturns(
             candles = preferred,
             spreadUsd = spreadUsd,
             slippageUsd = slippageUsd,
             commissionPerOzUsd = commissionPerOzUsd,
             maxBarsToHold = 120,
             gapThresholdMs = gapMs,
-            useAtrTrailingStop = useAtrTrailForV2V3,
+            useAtrTrailingStop = useAtrTrailForAll,
             basisOffsetUsd = basisOffsetUsd,
-            profileLabel = "V2 Ortogonal"
+            profileLabel = "V2 Ortogonal",
+            dailySwapUsdPerOz = dailySwapUsdPerOz,
+            enforceRolloverSpread = true
         )
-        val v3 = runAcademic(
+        val (v3Report, v3Returns) = runAcademicWithReturns(
             candles = preferred,
             spreadUsd = spreadUsd,
             slippageUsd = slippageUsd,
             commissionPerOzUsd = commissionPerOzUsd,
             maxBarsToHold = 120,
             gapThresholdMs = gapMs,
-            useAtrTrail = useAtrTrailForV2V3,
+            useAtrTrail = useAtrTrailForAll,
             basisOffsetUsd = basisOffsetUsd,
-            profileLabel = "Riset V3"
+            profileLabel = "Riset V3",
+            dailySwapUsdPerOz = dailySwapUsdPerOz,
+            enforceRolloverSpread = true,
+            equalUnitRisk = equalUnitRiskForVolTgt
         )
 
         val totalTrials = 17
-        val entries = ArrayList<EngineLeaderboardEntry>()
-
-        fun appendFrom(report: BacktestReport, group: String, filterNames: Set<String>?) {
-            val returnsByEngine = report.trades.groupBy { it.engineName }.mapValues { (_, list) -> list.map { it.rawNetR } }
-            report.rows.forEach { r ->
-                if (r.engineName.startsWith("Konsensus")) return@forEach
-                if (filterNames != null && r.engineName !in filterNames) return@forEach
-                val xs = returnsByEngine[r.engineName].orEmpty()
-                val tStat = AcademicQuantEngines.computeTStat(xs)
-                val dsr = AcademicQuantEngines.computeDeflatedSharpePct(xs, totalTrials)
-                val verdict = classifyVerdict(r.totalTrades, r.totalNetR, r.profitFactor, tStat, dsr)
-                entries.add(
-                    EngineLeaderboardEntry(
-                        engineName = r.engineName,
-                        group = group,
-                        totalTrades = r.totalTrades,
-                        wins = r.wins,
-                        losses = r.losses,
-                        winRatePct = r.winRatePct,
-                        totalNetR = r.totalNetR,
-                        expectancyR = r.expectancyR,
-                        profitFactor = r.profitFactor,
-                        maxDrawdownR = r.maxDrawdownR,
-                        worstTradeR = r.worstTradeR,
-                        cvar5R = r.cvar5R,
-                        tStat = tStat,
-                        dsrPct = dsr,
-                        verdict = verdict
-                    )
-                )
-            }
+        val rawRows = ArrayList<Triple<BacktestRow, String, List<Double>>>(totalTrials)
+        v3Report.rows.filter { it.engineName in AcademicQuantEngines.ALL_NAMES }.forEach { r ->
+            rawRows.add(Triple(r, "RISET V3", v3Returns[r.engineName].orEmpty()))
+        }
+        v2Report.rows.filter { it.engineName in OrthogonalQuantEngines.ALL_NAMES }.forEach { r ->
+            rawRows.add(Triple(r, "V2 ORTO", v2Returns[r.engineName].orEmpty()))
+        }
+        legacyRows.forEach { r ->
+            rawRows.add(Triple(r, "LEGACY V1", legacyReturns[r.engineName].orEmpty()))
         }
 
-        appendFrom(v3, "RISET V3", AcademicQuantEngines.ALL_NAMES.toSet())
-        appendFrom(v2, "V2 ORTO", OrthogonalQuantEngines.ALL_NAMES.toSet())
-        appendFrom(legacy, "LEGACY V1", null)
+        // Cross-sectional variance of per-trade Sharpe ratios across the tested engines (Bailey & Lopez de Prado 2014)
+        val srList = rawRows.mapNotNull { AcademicQuantEngines.perTradeSharpe(it.third) }
+        val crossVarSr = if (srList.size >= 3) {
+            val m = srList.average()
+            srList.sumOf { (it - m) * (it - m) } / (srList.size - 1)
+        } else 0.0
+
+        val entries = rawRows.map { (r, group, xs) ->
+            val tStat = AcademicQuantEngines.computeTStat(xs)
+            val dsr = AcademicQuantEngines.computeDeflatedSharpePct(xs, totalTrials, crossVarSr)
+            val verdict = classifyVerdict(r.totalTrades, r.totalNetR, r.profitFactor, tStat, dsr)
+            EngineLeaderboardEntry(
+                engineName = r.engineName,
+                group = group,
+                totalTrades = r.totalTrades,
+                wins = r.wins,
+                losses = r.losses,
+                winRatePct = r.winRatePct,
+                totalNetR = r.totalNetR,
+                expectancyR = r.expectancyR,
+                profitFactor = r.profitFactor,
+                maxDrawdownR = r.maxDrawdownR,
+                worstTradeR = r.worstTradeR,
+                cvar5R = r.cvar5R,
+                tStat = tStat,
+                dsrPct = dsr,
+                verdict = verdict
+            )
+        }
 
         val ranked = entries.sortedWith(
             compareByDescending<EngineLeaderboardEntry> {
@@ -632,11 +852,14 @@ object AllEnginesRecap {
         val proven = ranked.count { it.verdict == "TERBUKTI" }
         val moderate = ranked.count { it.verdict == "MODERAT" }
         val top = ranked.firstOrNull()
+        val combinedTrades = (v3Report.trades + v2Report.trades).take(BacktestEngine.MAX_TRADE_LOG)
+        val avgCost = listOf(v3Report.costDragPerTradeR, v2Report.costDragPerTradeR).filter { it > 0.0 }
+            .let { if (it.isNotEmpty()) it.average() else 0.0 }
         val summary = if (top != null) {
             String.format(
                 Locale.US,
-                "Rekap %d mesin (%s): %d TERBUKTI · %d MODERAT | #1 %s (PF %.2f · %+.1fR · t=%+.2f · DSR %.0f%%)",
-                ranked.size, evalLabel, proven, moderate, top.engineName, top.profitFactor, top.totalNetR, top.tStat, top.dsrPct
+                "Rekap %d mesin (%s · %s · 1.0x R): %d TERBUKTI · %d MODERAT | #1 %s (PF %.2f · %+.1fR · t=%+.2f · DSR %.0f%%)",
+                ranked.size, evalLabel, exitLabel, proven, moderate, top.engineName, top.profitFactor, top.totalNetR, top.tStat, top.dsrPct
             )
         } else {
             "Data belum cukup untuk membuat rekap semua mesin."
@@ -646,13 +869,20 @@ object AllEnginesRecap {
             barsM15 = candlesM15.size,
             barsH1 = candlesH1.size,
             evaluatedLabel = evalLabel,
+            exitModeLabel = exitLabel,
+            dailySwapUsdPerOz = max(0.0, dailySwapUsdPerOz),
             nTrialsAdjusted = totalTrials,
+            crossSectionalVarSr = crossVarSr,
             provenCount = proven,
+            avgCostDragR = avgCost,
+            inSampleRow = v3Report.inSampleRow ?: v2Report.inSampleRow,
+            outOfSampleRow = v3Report.outOfSampleRow ?: v2Report.outOfSampleRow,
+            trades = combinedTrades,
             summary = summary
         )
     }
 
-    /** Convert [AllEnginesRecapReport] into a [BacktestReport] so existing CSV/JSON/UI cards work seamlessly. */
+    /** Convert [AllEnginesRecapReport] losslessly into a [BacktestReport] preserving trades, IS/OOS, cost drag & leaderboard. */
     fun toBacktestReport(recap: AllEnginesRecapReport, totalCostUsd: Double): BacktestReport {
         val rows = recap.entries.map { e ->
             BacktestRow(
@@ -674,15 +904,27 @@ object AllEnginesRecap {
                 beWorstTradeR = e.worstTradeR
             )
         }
+        val oos = recap.outOfSampleRow
+        val realOosPass = oos != null && oos.totalTrades >= 8 && oos.totalNetR > 0.0 && oos.profitFactor >= 1.15
         return BacktestReport(
             barsTested = max(recap.barsH1, recap.barsM15),
-            costDragPerTradeR = 0.0,
+            costDragPerTradeR = recap.avgCostDragR,
             rows = rows,
-            note = "Leaderboard 17 mesin (diurutkan berdasarkan status, PF & Net R; DSR dikoreksi ${recap.nTrialsAdjusted} uji). Biaya $${String.format(Locale.US, "%.2f", totalCostUsd)}/oz.",
+            note = String.format(
+                Locale.US,
+                "Apples-to-apples 17 mesin pada %s (%s · 1.0x unit R · Bid/Ask simetris · rollover 2.5x · swap $%.2f/hr · biaya $%.2f/oz · DSR n=%d, varSR=%.4f). 3 mesin live-only (ZF-Core, RELVAL-G, MACRO-X) tidak di-replay.",
+                recap.evaluatedLabel, recap.exitModeLabel, recap.dailySwapUsdPerOz, totalCostUsd, recap.nTrialsAdjusted, recap.crossSectionalVarSr
+            ),
             walkForwardSummary = recap.summary,
-            profileLabel = "Rekap Semua",
-            oosGatePassed = recap.provenCount > 0,
-            consensusRowName = "Leaderboard 17 Mesin"
+            inSampleRow = recap.inSampleRow,
+            outOfSampleRow = recap.outOfSampleRow,
+            trades = recap.trades,
+            profileLabel = "Rekap Semua (17)",
+            oosGatePassed = realOosPass,
+            consensusRowName = "Konsensus V3 ≥2/3",
+            leaderboardEntries = recap.entries,
+            exitModeLabel = recap.exitModeLabel,
+            dailySwapUsdPerOz = recap.dailySwapUsdPerOz
         )
     }
 
@@ -704,46 +946,80 @@ object AllEnginesRecap {
         atr: DoubleArray,
         eb: Int,
         dirInt: Int,
-        entry: Double,
+        entryMid: Double,
         risk: Double,
-        totalCost: Double,
+        spreadUsd: Double,
+        extraCostUsd: Double,
+        dailySwapUsdPerOz: Double,
+        enforceRolloverSpread: Boolean,
         maxBarsToHold: Int,
         gapMs: Long,
         useTrail: Boolean,
         trailMult: Double,
         size: Double
     ): SimRes {
-        var sl = if (dirInt > 0) entry - risk else entry + risk
+        val baseSpread = spreadUsd.coerceAtLeast(0.05)
+        val entrySpread = if (enforceRolloverSpread && MarketSessionClock.isNyRolloverBlackout(sorted[eb].timestampMs)) {
+            baseSpread * 2.5
+        } else baseSpread
+        val halfEntrySpread = entrySpread / 2.0
+        val entryFill = if (dirInt > 0) entryMid + halfEntrySpread else entryMid - halfEntrySpread
+        var sl = if (dirInt > 0) entryMid - risk else entryMid + risk
         val tp = if (useTrail) null else if (dirInt > 0) {
-            entry + risk * AcademicQuantEngines.DEFAULT_TP1_RR
+            entryMid + risk * AcademicQuantEngines.DEFAULT_TP1_RR
         } else {
-            entry - risk * AcademicQuantEngines.DEFAULT_TP1_RR
+            entryMid - risk * AcademicQuantEngines.DEFAULT_TP1_RR
         }
-        val costR = (totalCost / max(risk, 0.01)).coerceAtLeast(0.0)
         val endIdx = min(sorted.lastIndex, eb + maxBarsToHold)
-        var peak = entry
+        var peak = entryMid
+        var daysCrossed = 0
+        var lastUtcDay = sorted[eb].timestampMs / DAY_MS
+
+        fun finish(exitFill: Double, barsHeld: Int, reason: String, exitSpread: Double): SimRes {
+            val swapCost = daysCrossed * dailySwapUsdPerOz
+            val extraR = (extraCostUsd + swapCost) / max(risk, 0.01)
+            val effCostR = ((halfEntrySpread + exitSpread / 2.0) + extraCostUsd + swapCost) / max(risk, 0.01)
+            val rawR = ((exitFill - entryFill) * dirInt) / risk
+            return SimRes((rawR - extraR) * size, effCostR * size, barsHeld, reason)
+        }
 
         for (j in eb..endIdx) {
             val b = sorted[j]
+            val curDay = b.timestampMs / DAY_MS
+            if (curDay > lastUtcDay) {
+                daysCrossed += (curDay - lastUtcDay).toInt()
+                lastUtcDay = curDay
+            }
+            val barSpread = if (enforceRolloverSpread && MarketSessionClock.isNyRolloverBlackout(b.timestampMs)) {
+                baseSpread * 2.5
+            } else baseSpread
+            val halfExitSpread = barSpread / 2.0
+
             if (j > eb && gapMs > 0L && (b.timestampMs - sorted[j - 1].timestampMs) > gapMs) {
-                val rawR = ((b.open - entry) * dirInt) / risk
-                return SimRes((rawR - costR) * size, costR * size, j - eb, "GAP_EXIT")
+                val exitFill = if (dirInt > 0) b.open - halfExitSpread else b.open + halfExitSpread
+                return finish(exitFill, j - eb, "GAP_EXIT", barSpread)
             }
             if (dirInt > 0) {
-                if (b.open <= sl) return SimRes((((b.open - entry) / risk) - costR) * size, costR * size, j - eb, "SL_GAP")
-                if (b.low <= sl) return SimRes((((sl - entry) / risk) - costR) * size, costR * size, j - eb, "SL")
-                if (tp != null && b.open >= tp) return SimRes((((b.open - entry) / risk) - costR) * size, costR * size, j - eb, "TP_GAP")
-                if (tp != null && b.high >= tp) return SimRes((AcademicQuantEngines.DEFAULT_TP1_RR - costR) * size, costR * size, j - eb, "TP1")
+                val bidOpen = b.open - halfExitSpread
+                val bidLow = b.low - halfExitSpread
+                val bidHigh = b.high - halfExitSpread
+                if (bidOpen <= sl) return finish(bidOpen, j - eb, "SL_GAP", barSpread)
+                if (bidLow <= sl) return finish(sl, j - eb, "SL", barSpread)
+                if (tp != null && bidOpen >= tp) return finish(bidOpen, j - eb, "TP_GAP", barSpread)
+                if (tp != null && bidHigh >= tp) return finish(tp, j - eb, "TP1", barSpread)
                 if (useTrail) {
                     if (b.high > peak) peak = b.high
                     val ns = peak - atr[j] * trailMult
                     if (ns > sl) sl = ns
                 }
             } else {
-                if (b.open >= sl) return SimRes((((entry - b.open) / risk) - costR) * size, costR * size, j - eb, "SL_GAP")
-                if (b.high >= sl) return SimRes((((entry - sl) / risk) - costR) * size, costR * size, j - eb, "SL")
-                if (tp != null && b.open <= tp) return SimRes((((entry - b.open) / risk) - costR) * size, costR * size, j - eb, "TP_GAP")
-                if (tp != null && b.low <= tp) return SimRes((AcademicQuantEngines.DEFAULT_TP1_RR - costR) * size, costR * size, j - eb, "TP1")
+                val askOpen = b.open + halfExitSpread
+                val askHigh = b.high + halfExitSpread
+                val askLow = b.low + halfExitSpread
+                if (askOpen >= sl) return finish(askOpen, j - eb, "SL_GAP", barSpread)
+                if (askHigh >= sl) return finish(sl, j - eb, "SL", barSpread)
+                if (tp != null && askOpen <= tp) return finish(askOpen, j - eb, "TP_GAP", barSpread)
+                if (tp != null && askLow <= tp) return finish(tp, j - eb, "TP1", barSpread)
                 if (useTrail) {
                     if (b.low < peak) peak = b.low
                     val ns = peak + atr[j] * trailMult
@@ -751,8 +1027,10 @@ object AllEnginesRecap {
                 }
             }
         }
-        val fill = sorted[endIdx].close
-        val rawR = ((fill - entry) * dirInt) / risk
-        return SimRes((rawR - costR) * size, costR * size, endIdx - eb, "TIME_STOP")
+        val finalSpread = if (enforceRolloverSpread && MarketSessionClock.isNyRolloverBlackout(sorted[endIdx].timestampMs)) {
+            baseSpread * 2.5
+        } else baseSpread
+        val fill = if (dirInt > 0) sorted[endIdx].close - finalSpread / 2.0 else sorted[endIdx].close + finalSpread / 2.0
+        return finish(fill, endIdx - eb, "TIME_STOP", finalSpread)
     }
 }

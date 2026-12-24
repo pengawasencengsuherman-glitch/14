@@ -97,12 +97,14 @@ fun CalculatorScreen(
     isRunningMc: Boolean,
     backtestReport: BacktestReport?,
     selectedBacktestPreset: BacktestPreset = BacktestPreset.NO_NY_WHIPSAW,
+    useAtrTrailForBacktest: Boolean = true,
     isRunningBacktest: Boolean,
     hypothesisHistory: List<BacktestHypothesisRecord> = emptyList(),
     resonance: ResonanceMismatchResult,
     onComputeLot: (Double, Double, Double, Double, Double, Double, Double, Double, Double, Double) -> LotCalculationResult,
     onRunMonteCarlo: (Double, Double, Double, Double, Int) -> Unit,
     onSelectBacktestPreset: (BacktestPreset) -> Unit = {},
+    onToggleAtrTrailForBacktest: (Boolean) -> Unit = {},
     onRunBacktest: () -> Unit,
     onClearHypotheses: () -> Unit = {}
 ) {
@@ -453,6 +455,32 @@ fun CalculatorScreen(
                         }
                     }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(true to "Exit: ATR Trail 2.8×", false to "Exit: Fixed TP1 2.0R").forEach { (isTrail, label) ->
+                        val active = useAtrTrailForBacktest == isTrail
+                        Surface(
+                            onClick = { onToggleAtrTrailForBacktest(isTrail) },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (active) GoldContainer else ElevatedGraphite,
+                            border = BorderStroke(1.dp, if (active) IceCyan else HairlineBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag(if (isTrail) "bt_exit_trail" else "bt_exit_fixed")
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (active) IceCyan else InkSecondary,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 Button(
                     onClick = onRunBacktest,
@@ -469,7 +497,7 @@ fun CalculatorScreen(
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                     }
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Jalankan Backtest Historis M15", fontWeight = FontWeight.Bold)
+                    Text("Jalankan ${selectedBacktestPreset.shortLabel}", fontWeight = FontWeight.Bold, maxLines = 1)
                 }
 
                 if (backtestReport != null && backtestReport.rows.isNotEmpty()) {
@@ -519,43 +547,120 @@ fun CalculatorScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        backtestReport.rows.forEach { row ->
-                            val rowColor = when {
-                                row.totalTrades < 3 -> InkSecondary
-                                row.profitFactor >= 1.20 && row.totalNetR > 0 -> EmeraldBuy
-                                row.totalNetR >= 0 -> BullionGold
-                                else -> CrimsonSell
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(ElevatedGraphite)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(row.engineName, style = MaterialTheme.typography.bodySmall, color = InkPrimary, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        text = String.format(Locale.US, "%d trade (%dW/%dL) · DD %.1fR", row.totalTrades, row.wins, row.losses, row.maxDrawdownR),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                                        color = InkTertiary
-                                    )
+                    if (backtestReport.leaderboardEntries.isNotEmpty()) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.testTag("leaderboard_17_list")
+                        ) {
+                            backtestReport.leaderboardEntries.forEachIndexed { idx, e ->
+                                val vColor = when (e.verdict) {
+                                    "TERBUKTI" -> EmeraldBuy
+                                    "MODERAT" -> BullionGold
+                                    "KURANG" -> InkSecondary
+                                    else -> CrimsonSell
                                 }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = String.format(Locale.US, "%.0f%% · PF %.2f", row.winRatePct, row.profitFactor),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
-                                        color = rowColor,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = String.format(Locale.US, "Net %+.2fR · BE %+.2fR", row.totalNetR, row.beProtectedNetR),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                                        color = rowColor
-                                    )
+                                val vBg = when (e.verdict) {
+                                    "TERBUKTI" -> EmeraldDim
+                                    "MODERAT" -> GoldContainer
+                                    "KURANG" -> ElevatedGraphite
+                                    else -> CrimsonDim
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(ElevatedGraphite)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "#${idx + 1} ${e.engineName}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = InkPrimary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            StatusPill(text = e.verdict, color = vColor, bgColor = vBg)
+                                        }
+                                        Text(
+                                            text = String.format(
+                                                Locale.US,
+                                                "%s · %dt (%dW/%dL) · DD %.1fR",
+                                                e.group, e.totalTrades, e.wins, e.losses, e.maxDrawdownR
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                            color = InkTertiary
+                                        )
+                                        Text(
+                                            text = String.format(
+                                                Locale.US,
+                                                "t=%+.2f · DSR %.1f%% · CVaR5 %.2fR",
+                                                e.tStat, e.dsrPct, e.cvar5R
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                            color = IceCyan
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = String.format(Locale.US, "%.0f%% · PF %.2f", e.winRatePct, e.profitFactor),
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
+                                            color = vColor,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = String.format(Locale.US, "Net %+.1fR", e.totalNetR),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                            color = vColor
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            backtestReport.rows.forEach { row ->
+                                val rowColor = when {
+                                    row.totalTrades < 3 -> InkSecondary
+                                    row.profitFactor >= 1.20 && row.totalNetR > 0 -> EmeraldBuy
+                                    row.totalNetR >= 0 -> BullionGold
+                                    else -> CrimsonSell
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(ElevatedGraphite)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(row.engineName, style = MaterialTheme.typography.bodySmall, color = InkPrimary, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = String.format(Locale.US, "%d trade (%dW/%dL) · DD %.1fR", row.totalTrades, row.wins, row.losses, row.maxDrawdownR),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                            color = InkTertiary
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = String.format(Locale.US, "%.0f%% · PF %.2f", row.winRatePct, row.profitFactor),
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
+                                            color = rowColor,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = String.format(Locale.US, "Net %+.2fR · BE %+.2fR", row.totalNetR, row.beProtectedNetR),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                            color = rowColor
+                                        )
+                                    }
                                 }
                             }
                         }

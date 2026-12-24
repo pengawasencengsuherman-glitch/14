@@ -15,7 +15,7 @@ data class Candle(
 enum class ChartTimeframe(val label: String, val yahooInterval: String, val binanceInterval: String, val yahooRange: String) {
     M5("M5", "5m", "5m", "1d"),
     M15("M15", "15m", "15m", "5d"),
-    H1("H1", "1h", "1h", "1mo")
+    H1("H1", "1h", "1h", "6mo")
 }
 
 enum class FeedSource(val displayName: String, val shortLabel: String) {
@@ -347,6 +347,9 @@ data class EngineSnapshot(
     val chronoSignal: ChronoFixSignal? = null,
     val relValSignal: RelValSpreadSignal? = null,
     val entropySignal: EntropyKalmanSignal? = null,
+    val orthogonalV2Signals: List<OrthogonalEngineSignal> = emptyList(),
+    val academicV3Signals: List<AcademicEngineSignal> = emptyList(),
+    val researchConsensusLabel: String = "Menunggu warmup H1 (≥220 bar).",
     val globalSafety: GlobalSafetyCheck = GlobalSafetyCheck(true, null),
     val pullbackZone: PullbackEntryZone? = null,
     val keyLevels: KeyPriceLevels? = null,

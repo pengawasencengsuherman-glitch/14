@@ -393,7 +393,7 @@ class FreeMarketClient {
             // Failover: Binance PAXGUSDT klines
             if (shouldTry("PAXG_KLINES", System.currentTimeMillis())) {
                 try {
-                    val url = "https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval=${timeframe.binanceInterval}&limit=160"
+                    val url = "https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval=${timeframe.binanceInterval}&limit=360"
                     val (body, latency, _) = executeGet(url)
                     val candles = parseBinanceKlines(body)
                     if (candles.size >= 10) {
@@ -433,26 +433,41 @@ class FreeMarketClient {
         emptyList()
     }
 
-    /** Fetches 60 days of 1h GC=F candles so historical M15 backtests have complete H1 trend context. */
+    /** Fetches 1 year of 1h GC=F candles (with Binance PAXGUSDT 1h failover) so V2/V3 live & backtests always exceed 220-bar warmup. */
     suspend fun fetchWarmupH1History(): List<Candle> = withContext(Dispatchers.IO) {
         val warmupKey = "YAHOO_GCF_WARMUP_H1"
-        if (!shouldTry(warmupKey, System.currentTimeMillis())) return@withContext emptyList()
-        val hosts = listOf("query1.finance.yahoo.com", "query2.finance.yahoo.com")
-        for (host in hosts) {
+        if (shouldTry(warmupKey, System.currentTimeMillis())) {
+            val hosts = listOf("query1.finance.yahoo.com", "query2.finance.yahoo.com")
+            for (host in hosts) {
+                try {
+                    val url = "https://$host/v8/finance/chart/GC%3DF?interval=1h&range=1y"
+                    val (body, latency, _) = executeGet(url)
+                    val candles = parseYahooCandles(body)
+                    if (candles.isNotEmpty()) {
+                        failureCountMap[warmupKey] = 0
+                        backoffUntilMap[warmupKey] = 0L
+                        markSuccess("YAHOO_GCF", latency, isActive = true)
+                        return@withContext candles
+                    }
+                } catch (e: Exception) {
+                    if (host == hosts.last()) {
+                        markFailure(warmupKey, e.message ?: "Yahoo H1 warmup error")
+                    }
+                }
+            }
+        }
+        // Failover: Binance PAXGUSDT 1h klines (limit=500 exceeds 220-bar warmup)
+        if (shouldTry("PAXG_KLINES", System.currentTimeMillis())) {
             try {
-                val url = "https://$host/v8/finance/chart/GC%3DF?interval=1h&range=60d"
+                val url = "https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval=1h&limit=500"
                 val (body, latency, _) = executeGet(url)
-                val candles = parseYahooCandles(body)
-                if (candles.isNotEmpty()) {
-                    failureCountMap[warmupKey] = 0
-                    backoffUntilMap[warmupKey] = 0L
-                    markSuccess("YAHOO_GCF", latency, isActive = true)
+                val candles = parseBinanceKlines(body)
+                if (candles.size >= 220) {
+                    markSuccess("PAXG_KLINES", latency, isActive = true)
                     return@withContext candles
                 }
             } catch (e: Exception) {
-                if (host == hosts.last()) {
-                    markFailure(warmupKey, e.message ?: "Yahoo H1 warmup error")
-                }
+                markFailure("PAXG_KLINES", e.message ?: "PAXG H1 warmup error")
             }
         }
         emptyList()

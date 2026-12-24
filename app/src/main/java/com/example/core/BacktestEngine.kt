@@ -125,7 +125,10 @@ data class BacktestReport(
     val exhaustionSkippedBars: Int = 0,
     val medianConsensusGeometry: Boolean = true,
     val corePairRow: BacktestRow? = null,
-    val corePairSummary: String = ""
+    val corePairSummary: String = "",
+    val leaderboardEntries: List<EngineLeaderboardEntry> = emptyList(),
+    val exitModeLabel: String = "Fixed TP1",
+    val dailySwapUsdPerOz: Double = 0.0
 )
 
 enum class BacktestPreset(
@@ -193,7 +196,9 @@ object BacktestEngine {
         skipHighVoteExhaustion: Boolean = false,
         useOrthogonalV2: Boolean = false,
         useAcademicV3: Boolean = false,
-        useAllEnginesRecap: Boolean = false
+        useAllEnginesRecap: Boolean = false,
+        useAtrTrailingStop: Boolean = true,
+        dailySwapUsdPerOz: Double = 0.08
     ): BacktestReport {
         if (useAllEnginesRecap) {
             val recap = AllEnginesRecap.buildAllEnginesRecap(
@@ -203,7 +208,9 @@ object BacktestEngine {
                 slippageUsd = slippageUsd,
                 commissionPerOzUsd = commissionPerOzUsd,
                 basisOffsetUsd = basisOffsetUsd,
-                useAtrTrailForV2V3 = true
+                useAtrTrailForAll = useAtrTrailingStop,
+                dailySwapUsdPerOz = dailySwapUsdPerOz,
+                equalUnitRiskForVolTgt = true
             )
             return AllEnginesRecap.toBacktestReport(recap, max(0.10, spreadUsd + slippageUsd + commissionPerOzUsd))
         }
@@ -217,15 +224,17 @@ object BacktestEngine {
                 commissionPerOzUsd = commissionPerOzUsd,
                 maxBarsToHold = 120,
                 gapThresholdMs = gapMs,
-                useAtrTrail = true,
+                useAtrTrail = useAtrTrailingStop,
                 basisOffsetUsd = basisOffsetUsd,
-                profileLabel = profileLabel
+                profileLabel = profileLabel,
+                dailySwapUsdPerOz = dailySwapUsdPerOz,
+                equalUnitRisk = false
             )
         }
         if (useOrthogonalV2) {
             val preferred = if (candlesH1.size > OrthogonalQuantEngines.MIN_WARMUP_BARS + 20) candlesH1 else candlesM15
             val gapMs = if (preferred === candlesH1) 6L * H1_MS else 3L * H1_MS
-            val maxHold = if (preferred === candlesH1) 96 else 96
+            val maxHold = 120
             return OrthogonalQuantBacktest.run(
                 candles = preferred,
                 spreadUsd = spreadUsd,
@@ -233,10 +242,11 @@ object BacktestEngine {
                 commissionPerOzUsd = commissionPerOzUsd,
                 maxBarsToHold = maxHold,
                 gapThresholdMs = gapMs,
-                useAtrTrailingStop = false,
+                useAtrTrailingStop = useAtrTrailingStop,
                 minConsensusEngines = minConsensusEngines,
                 basisOffsetUsd = basisOffsetUsd,
-                profileLabel = profileLabel
+                profileLabel = profileLabel,
+                dailySwapUsdPerOz = dailySwapUsdPerOz
             )
         }
         val rawSortedM15 = candlesM15.sortedBy { it.timestampMs }.distinctBy { it.timestampMs }
@@ -754,8 +764,32 @@ object BacktestEngine {
             .put("mult_2_0x", stressObj(2.0))
         val disabledBeArr = JSONArray()
         report.disableBeEngines.sorted().forEach { disabledBeArr.put(it) }
+        val leaderboardArr = JSONArray()
+        report.leaderboardEntries.forEachIndexed { idx, e ->
+            leaderboardArr.put(
+                JSONObject()
+                    .put("rank", idx + 1)
+                    .put("engineName", e.engineName)
+                    .put("group", e.group)
+                    .put("verdict", e.verdict)
+                    .put("totalTrades", e.totalTrades)
+                    .put("wins", e.wins)
+                    .put("losses", e.losses)
+                    .put("winRatePct", e.winRatePct)
+                    .put("profitFactor", e.profitFactor)
+                    .put("totalNetR", e.totalNetR)
+                    .put("expectancyR", e.expectancyR)
+                    .put("maxDrawdownR", e.maxDrawdownR)
+                    .put("worstTradeR", e.worstTradeR)
+                    .put("cvar5R", e.cvar5R)
+                    .put("tStat", e.tStat)
+                    .put("dsrPct", e.dsrPct)
+            )
+        }
         return JSONObject()
             .put("profileLabel", report.profileLabel)
+            .put("exitModeLabel", report.exitModeLabel)
+            .put("dailySwapUsdPerOz", report.dailySwapUsdPerOz)
             .put("minSlPct", report.minSlPct)
             .put("minConsensusEngines", report.minConsensusEngines)
             .put("includePulseV", report.includePulseV)
@@ -778,6 +812,7 @@ object BacktestEngine {
             .put("tradeLogCap", MAX_TRADE_LOG)
             .put("costStress", costStressJson)
             .put("rows", rowsArr)
+            .put("leaderboard", leaderboardArr)
             .put("corePairRow", report.corePairRow?.let(::rowToJson) ?: JSONObject.NULL)
             .put("inSampleRow", report.inSampleRow?.let(::rowToJson) ?: JSONObject.NULL)
             .put("outOfSampleRow", report.outOfSampleRow?.let(::rowToJson) ?: JSONObject.NULL)

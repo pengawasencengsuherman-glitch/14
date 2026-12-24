@@ -563,8 +563,40 @@ object OrthogonalQuantBacktest {
         trailAtrMult: Double = OrthogonalQuantEngines.DEFAULT_TRAIL_ATR_MULT,
         minConsensusEngines: Int = 2,
         basisOffsetUsd: Double = 0.0,
-        profileLabel: String = "V2 Ortogonal"
-    ): BacktestReport {
+        profileLabel: String = "V2 Ortogonal",
+        dailySwapUsdPerOz: Double = 0.08,
+        enforceRolloverSpread: Boolean = true
+    ): BacktestReport = runWithReturns(
+        candles = candles,
+        spreadUsd = spreadUsd,
+        slippageUsd = slippageUsd,
+        commissionPerOzUsd = commissionPerOzUsd,
+        maxBarsToHold = maxBarsToHold,
+        gapThresholdMs = gapThresholdMs,
+        useAtrTrailingStop = useAtrTrailingStop,
+        trailAtrMult = trailAtrMult,
+        minConsensusEngines = minConsensusEngines,
+        basisOffsetUsd = basisOffsetUsd,
+        profileLabel = profileLabel,
+        dailySwapUsdPerOz = dailySwapUsdPerOz,
+        enforceRolloverSpread = enforceRolloverSpread
+    ).first
+
+    fun runWithReturns(
+        candles: List<Candle>,
+        spreadUsd: Double = 0.22,
+        slippageUsd: Double = 0.20,
+        commissionPerOzUsd: Double = 0.07,
+        maxBarsToHold: Int = 96,
+        gapThresholdMs: Long = 3L * 60L * 60L * 1000L,
+        useAtrTrailingStop: Boolean = false,
+        trailAtrMult: Double = OrthogonalQuantEngines.DEFAULT_TRAIL_ATR_MULT,
+        minConsensusEngines: Int = 2,
+        basisOffsetUsd: Double = 0.0,
+        profileLabel: String = "V2 Ortogonal",
+        dailySwapUsdPerOz: Double = 0.08,
+        enforceRolloverSpread: Boolean = true
+    ): Pair<BacktestReport, Map<String, List<Double>>> {
         val rawSorted = candles.sortedBy { it.timestampMs }.distinctBy { it.timestampMs }
         val safeBasis = if (basisOffsetUsd.isFinite()) basisOffsetUsd else 0.0
         val sorted = if (abs(safeBasis) in 0.05..150.0) {
@@ -578,7 +610,7 @@ object OrthogonalQuantBacktest {
                 rows = emptyList(),
                 note = "Data historis belum cukup untuk V2 Ortogonal (minimal ${OrthogonalQuantEngines.MIN_WARMUP_BARS + 6} bar; tersedia ${sorted.size}).",
                 profileLabel = profileLabel
-            )
+            ) to emptyMap()
         }
 
         val cache = OrthogonalQuantEngines.IndicatorCache(sorted)
@@ -627,9 +659,12 @@ object OrthogonalQuantBacktest {
                     atr = cache.atr14,
                     entryBarIdx = entryBarIdx,
                     dirInt = dirInt,
-                    entry = entryOpen,
+                    entryMid = entryOpen,
                     risk = risk,
-                    totalCostUsd = totalCostUsd,
+                    spreadUsd = spreadUsd,
+                    extraCostUsd = max(0.0, slippageUsd + commissionPerOzUsd),
+                    dailySwapUsdPerOz = max(0.0, dailySwapUsdPerOz),
+                    enforceRolloverSpread = enforceRolloverSpread,
                     maxBarsToHold = maxBarsToHold,
                     gapThresholdMs = gapThresholdMs,
                     useTrail = useAtrTrailingStop,
@@ -712,9 +747,10 @@ object OrthogonalQuantBacktest {
             oosRow.worstTradeR
         )
         val exitLabel = if (useAtrTrailingStop) "ATR Trail ${trailAtrMult}x" else "Fixed TP1 ${OrthogonalQuantEngines.DEFAULT_TP1_RR}R"
-        val note = "V2 Ortogonal ($exitLabel · next-bar-open · nol lookahead · SL-first · gap fill nyata · biaya $${String.format(Locale.US, "%.2f", totalCostUsd)}/oz)."
+        val swapNote = if (dailySwapUsdPerOz > 0.0) String.format(Locale.US, " · swap $%.2f/hr", dailySwapUsdPerOz) else ""
+        val note = "V2 Ortogonal ($exitLabel · next-bar-open · Bid/Ask simetris · rollover 2.5x · SL-first · gap fill nyata · biaya $${String.format(Locale.US, "%.2f", totalCostUsd)}/oz$swapNote)."
 
-        return BacktestReport(
+        val report = BacktestReport(
             barsTested = endIdx - startIdx,
             costDragPerTradeR = avgCost,
             rows = rows,
@@ -732,52 +768,91 @@ object OrthogonalQuantBacktest {
             closeBeforeGap = gapThresholdMs > 0L,
             gapClosedCount = gapClosedCount
         )
+        val returnsByEngine = accums.mapValues { (_, acc) -> acc.nets.toList() } + (consName to consAcc.nets.toList())
+        return report to returnsByEngine
     }
+
+    private const val DAY_MS = 86_400_000L
 
     private fun simulateFromEntry(
         sorted: List<Candle>,
         atr: DoubleArray,
         entryBarIdx: Int,
         dirInt: Int,
-        entry: Double,
+        entryMid: Double,
         risk: Double,
-        totalCostUsd: Double,
+        spreadUsd: Double,
+        extraCostUsd: Double,
+        dailySwapUsdPerOz: Double,
+        enforceRolloverSpread: Boolean,
         maxBarsToHold: Int,
         gapThresholdMs: Long,
         useTrail: Boolean,
         trailAtrMult: Double
     ): SimResult {
-        var sl = if (dirInt > 0) entry - risk else entry + risk
+        val baseSpread = spreadUsd.coerceAtLeast(0.05)
+        val entrySpread = if (enforceRolloverSpread && MarketSessionClock.isNyRolloverBlackout(sorted[entryBarIdx].timestampMs)) {
+            baseSpread * 2.5
+        } else baseSpread
+        val halfEntrySpread = entrySpread / 2.0
+        // Enter on Ask for BUY, Bid for SELL (spread incurred accurately on quote side, zero double-charge)
+        val entryFill = if (dirInt > 0) entryMid + halfEntrySpread else entryMid - halfEntrySpread
+        var sl = if (dirInt > 0) entryMid - risk else entryMid + risk
         val tp = if (useTrail) null else if (dirInt > 0) {
-            entry + risk * OrthogonalQuantEngines.DEFAULT_TP1_RR
+            entryMid + risk * OrthogonalQuantEngines.DEFAULT_TP1_RR
         } else {
-            entry - risk * OrthogonalQuantEngines.DEFAULT_TP1_RR
+            entryMid - risk * OrthogonalQuantEngines.DEFAULT_TP1_RR
         }
-        val costR = (totalCostUsd / max(risk, 0.01)).coerceAtLeast(0.0)
         val endIdx = min(sorted.lastIndex, entryBarIdx + maxBarsToHold)
-        var peak = entry
+        var peak = entryMid
+        var daysCrossed = 0
+        var lastUtcDay = sorted[entryBarIdx].timestampMs / DAY_MS
+
+        fun finish(exitFill: Double, barsHeld: Int, reason: String, exitSpread: Double): SimResult {
+            val swapCost = daysCrossed * dailySwapUsdPerOz
+            val totalExtraR = (extraCostUsd + swapCost) / max(risk, 0.01)
+            val effectiveCostR = ((halfEntrySpread + exitSpread / 2.0) + extraCostUsd + swapCost) / max(risk, 0.01)
+            val rawR = ((exitFill - entryFill) * dirInt) / risk
+            return SimResult(rawR - totalExtraR, effectiveCostR, barsHeld, reason)
+        }
 
         for (j in entryBarIdx..endIdx) {
             val b = sorted[j]
+            val curDay = b.timestampMs / DAY_MS
+            if (curDay > lastUtcDay) {
+                daysCrossed += (curDay - lastUtcDay).toInt()
+                lastUtcDay = curDay
+            }
+            val barSpread = if (enforceRolloverSpread && MarketSessionClock.isNyRolloverBlackout(b.timestampMs)) {
+                baseSpread * 2.5
+            } else baseSpread
+            val halfExitSpread = barSpread / 2.0
+
             if (j > entryBarIdx && gapThresholdMs > 0L && (b.timestampMs - sorted[j - 1].timestampMs) > gapThresholdMs) {
-                val rawR = ((b.open - entry) * dirInt) / risk
-                return SimResult(rawR - costR, costR, j - entryBarIdx, "GAP_EXIT")
+                val exitFill = if (dirInt > 0) b.open - halfExitSpread else b.open + halfExitSpread
+                return finish(exitFill, j - entryBarIdx, "GAP_EXIT", barSpread)
             }
             if (dirInt > 0) {
-                if (b.open <= sl) return SimResult(((b.open - entry) / risk) - costR, costR, j - entryBarIdx, "SL_GAP")
-                if (b.low <= sl) return SimResult(((sl - entry) / risk) - costR, costR, j - entryBarIdx, "SL")
-                if (tp != null && b.open >= tp) return SimResult(((b.open - entry) / risk) - costR, costR, j - entryBarIdx, "TP_GAP")
-                if (tp != null && b.high >= tp) return SimResult(OrthogonalQuantEngines.DEFAULT_TP1_RR - costR, costR, j - entryBarIdx, "TP1")
+                val bidOpen = b.open - halfExitSpread
+                val bidLow = b.low - halfExitSpread
+                val bidHigh = b.high - halfExitSpread
+                if (bidOpen <= sl) return finish(bidOpen, j - entryBarIdx, "SL_GAP", barSpread)
+                if (bidLow <= sl) return finish(sl, j - entryBarIdx, "SL", barSpread)
+                if (tp != null && bidOpen >= tp) return finish(bidOpen, j - entryBarIdx, "TP_GAP", barSpread)
+                if (tp != null && bidHigh >= tp) return finish(tp, j - entryBarIdx, "TP1", barSpread)
                 if (useTrail) {
                     if (b.high > peak) peak = b.high
                     val newSl = peak - atr[j] * trailAtrMult
                     if (newSl > sl) sl = newSl
                 }
             } else {
-                if (b.open >= sl) return SimResult(((entry - b.open) / risk) - costR, costR, j - entryBarIdx, "SL_GAP")
-                if (b.high >= sl) return SimResult(((entry - sl) / risk) - costR, costR, j - entryBarIdx, "SL")
-                if (tp != null && b.open <= tp) return SimResult(((entry - b.open) / risk) - costR, costR, j - entryBarIdx, "TP_GAP")
-                if (tp != null && b.low <= tp) return SimResult(OrthogonalQuantEngines.DEFAULT_TP1_RR - costR, costR, j - entryBarIdx, "TP1")
+                val askOpen = b.open + halfExitSpread
+                val askHigh = b.high + halfExitSpread
+                val askLow = b.low + halfExitSpread
+                if (askOpen >= sl) return finish(askOpen, j - entryBarIdx, "SL_GAP", barSpread)
+                if (askHigh >= sl) return finish(sl, j - entryBarIdx, "SL", barSpread)
+                if (tp != null && askOpen <= tp) return finish(askOpen, j - entryBarIdx, "TP_GAP", barSpread)
+                if (tp != null && askLow <= tp) return finish(tp, j - entryBarIdx, "TP1", barSpread)
                 if (useTrail) {
                     if (b.low < peak) peak = b.low
                     val newSl = peak + atr[j] * trailAtrMult
@@ -785,8 +860,10 @@ object OrthogonalQuantBacktest {
                 }
             }
         }
-        val fill = sorted[endIdx].close
-        val rawR = ((fill - entry) * dirInt) / risk
-        return SimResult(rawR - costR, costR, endIdx - entryBarIdx, "TIME_STOP")
+        val finalSpread = if (enforceRolloverSpread && MarketSessionClock.isNyRolloverBlackout(sorted[endIdx].timestampMs)) {
+            baseSpread * 2.5
+        } else baseSpread
+        val fill = if (dirInt > 0) sorted[endIdx].close - finalSpread / 2.0 else sorted[endIdx].close + finalSpread / 2.0
+        return finish(fill, endIdx - entryBarIdx, "TIME_STOP", finalSpread)
     }
 }

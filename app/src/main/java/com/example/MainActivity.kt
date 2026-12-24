@@ -141,6 +141,7 @@ private fun ZuhriTerminalRoot(viewModel: ZuhriViewModel) {
     val aiInsight by viewModel.aiInsight.collectAsStateWithLifecycle()
     val hypothesisHistory by viewModel.hypothesisHistory.collectAsStateWithLifecycle()
     val backtestPreset by viewModel.backtestPreset.collectAsStateWithLifecycle()
+    val backtestUseAtrTrail by viewModel.backtestUseAtrTrail.collectAsStateWithLifecycle()
 
     // Request POST_NOTIFICATIONS cleanly on Android 13+ before starting 24/5 service
     val notifPermLauncher = rememberLauncherForActivityResult(
@@ -241,6 +242,7 @@ private fun ZuhriTerminalRoot(viewModel: ZuhriViewModel) {
                             isRunningMc = isRunningMc,
                             backtestReport = backtestReport,
                             backtestPreset = backtestPreset,
+                            backtestUseAtrTrail = backtestUseAtrTrail,
                             isRunningBacktest = isRunningBacktest,
                             resonance = resonance,
                             aiInsight = aiInsight,
@@ -320,6 +322,7 @@ private fun ZuhriTerminalRoot(viewModel: ZuhriViewModel) {
                         isRunningMc = isRunningMc,
                         backtestReport = backtestReport,
                         backtestPreset = backtestPreset,
+                        backtestUseAtrTrail = backtestUseAtrTrail,
                         isRunningBacktest = isRunningBacktest,
                         resonance = resonance,
                         aiInsight = aiInsight,
@@ -423,6 +426,7 @@ private fun TabContentArea(
     isRunningMc: Boolean,
     backtestReport: com.example.core.BacktestReport?,
     backtestPreset: com.example.core.BacktestPreset,
+    backtestUseAtrTrail: Boolean,
     isRunningBacktest: Boolean,
     resonance: com.example.core.ResonanceMismatchResult,
     aiInsight: com.example.data.ai.AiInsightResult?,
@@ -459,12 +463,14 @@ private fun TabContentArea(
             isRunningMc = isRunningMc,
             backtestReport = backtestReport,
             selectedBacktestPreset = backtestPreset,
+            useAtrTrailForBacktest = backtestUseAtrTrail,
             isRunningBacktest = isRunningBacktest,
             resonance = resonance,
             hypothesisHistory = hypothesisHistory,
             onComputeLot = viewModel::computeLotPreview,
             onRunMonteCarlo = viewModel::runMonteCarlo,
             onSelectBacktestPreset = viewModel::selectBacktestPreset,
+            onToggleAtrTrailForBacktest = viewModel::setBacktestUseAtrTrail,
             onRunBacktest = viewModel::runHistoricalBacktest,
             onClearHypotheses = viewModel::clearHypothesisHistory
         )

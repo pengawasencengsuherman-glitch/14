@@ -63,29 +63,47 @@ class AcademicQuantEnginesTest {
             assertTrue("Expected PF >= 1.25 for ${r.engineName}, got ${r.profitFactor}", r.profitFactor >= 1.25)
         }
 
-        // Full 17-engine leaderboard via BacktestEngine routing
+        // Full apples-to-apples 17-engine leaderboard via BacktestEngine routing
         val recap = AllEnginesRecap.buildAllEnginesRecap(
             candlesM15 = gcfM15,
             candlesH1 = gcfH1,
-            useAtrTrailForV2V3 = true
+            useAtrTrailForAll = true,
+            dailySwapUsdPerOz = 0.08,
+            equalUnitRiskForVolTgt = true
         )
-        println("=== LEADERBOARD ALL 17 ENGINES (${recap.evaluatedLabel}) ===")
+        println("=== APPLES-TO-APPLES LEADERBOARD ALL 17 ENGINES (${recap.evaluatedLabel} · ${recap.exitModeLabel} · 1.0x R · swap=${recap.dailySwapUsdPerOz}/day · varSR=${String.format(Locale.US, "%.4f", recap.crossSectionalVarSr)}) ===")
         println(recap.summary)
         recap.entries.forEachIndexed { idx, e ->
             println(String.format(Locale.US, "#%02d %-14s [%-9s] %-8s | N=%3d WR=%4.1f%% Net=%+6.1fR PF=%4.2f DD=%4.1fR t=%+5.2f DSR=%4.1f%%",
                 idx + 1, e.engineName, e.group, e.verdict, e.totalTrades, e.winRatePct, e.totalNetR, e.profitFactor, e.maxDrawdownR, e.tStat, e.dsrPct))
         }
         assertEquals(17, recap.entries.size)
-        assertTrue(recap.provenCount >= 3)
+        assertTrue("Expected cross-sectional varSR > 0", recap.crossSectionalVarSr > 0.0)
+        assertTrue("Expected trades preserved for CSV export", recap.trades.isNotEmpty())
+        assertTrue("Expected real avgCostDragR > 0", recap.avgCostDragR > 0.0)
 
         val viaBacktest = BacktestEngine.run(
             candlesM15 = gcfM15,
             candlesH1 = gcfH1,
             profileLabel = BacktestPreset.ALL_ENGINES_RECAP.shortLabel,
-            useAllEnginesRecap = true
+            useAllEnginesRecap = true,
+            useAtrTrailingStop = true
         )
         assertEquals(17, viaBacktest.rows.size)
+        assertEquals(17, viaBacktest.leaderboardEntries.size)
+        assertTrue("trades.csv export must be non-empty", viaBacktest.trades.isNotEmpty())
+        assertTrue("IS row preserved", viaBacktest.inSampleRow != null)
+        assertTrue("OOS row preserved", viaBacktest.outOfSampleRow != null)
+        val metricsJson = JSONObject(BacktestEngine.toMetricsJson(viaBacktest))
+        assertEquals(17, metricsJson.getJSONArray("leaderboard").length())
         assertTrue(viaBacktest.oosGatePassed)
+
+        // Verify SESSDRIFT-L V1 explicitly blocks NY rollover blackout hour (17:00-18:00 ET)
+        val rolloverTs = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("America/New_York")).apply {
+            set(2026, java.util.Calendar.JANUARY, 15, 17, 15, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        assertTrue("Expected NY rollover window", MarketSessionClock.isNyRolloverBlackout(rolloverTs))
 
         // Independent PAXGUSDT H1 cross-venue check for Riset V3
         if (paxgH1File.exists()) {

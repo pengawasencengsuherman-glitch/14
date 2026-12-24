@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.ApexDirection
 import com.example.core.DeskVote
 import com.example.core.EngineSnapshot
 import com.example.core.MarketRegime
@@ -71,6 +72,77 @@ fun EngineScreen(snapshot: EngineSnapshot) {
             .testTag("engine_screen_list"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // -1. Live H1 Shadow Monitor: Academic V3 (3) + Orthogonal V2 (7)
+        item {
+            val v3 = snapshot.academicV3Signals
+            val v2 = snapshot.orthogonalV2Signals
+            val activeCount = v3.count { it.isActionable } + v2.count { it.isActionable }
+            TerminalCard(
+                borderColor = if (activeCount > 0) IceCyan.copy(alpha = 0.55f) else HairlineBorder,
+                modifier = Modifier.testTag("research_v2_v3_live_card")
+            ) {
+                SectionHeader(
+                    title = "Riset V3 & V2 Ortogonal (H1 Shadow)",
+                    badge = if (v3.isEmpty() && v2.isEmpty()) "WARMUP" else "$activeCount AKTIF",
+                    badgeColor = if (activeCount > 0) EmeraldBuy else IceCyan
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = snapshot.researchConsensusLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (activeCount > 0) EmeraldBuy else InkSecondary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (v3.isNotEmpty() || v2.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        v3.forEach { sig ->
+                            val c = when {
+                                sig.isActionable && sig.direction == ApexDirection.BUY -> EmeraldBuy
+                                sig.isActionable && sig.direction == ApexDirection.SELL -> CrimsonSell
+                                else -> InkTertiary
+                            }
+                            val bg = when {
+                                sig.isActionable && sig.direction == ApexDirection.BUY -> EmeraldDim
+                                sig.isActionable && sig.direction == ApexDirection.SELL -> CrimsonDim
+                                else -> ElevatedGraphite
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(ElevatedGraphite)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${sig.engineName} · V3", style = MaterialTheme.typography.labelMedium, color = InkPrimary, fontWeight = FontWeight.Bold)
+                                    Text(sig.readout, style = MaterialTheme.typography.labelSmall, color = InkSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                StatusPill(text = if (sig.isActionable) sig.direction.label else "WAIT", color = c, bgColor = bg)
+                            }
+                        }
+                        if (v2.isNotEmpty()) {
+                            val v2Buy = v2.count { it.isActionable && it.direction == ApexDirection.BUY }
+                            val v2Sell = v2.count { it.isActionable && it.direction == ApexDirection.SELL }
+                            val v2Summary = buildString {
+                                append("V2 Ortogonal: ")
+                                append(if (v2Buy == 0 && v2Sell == 0) "7/7 netral" else "${v2Buy} BUY · ${v2Sell} SELL")
+                                val activeNames = v2.filter { it.isActionable }.joinToString(", ") { "${it.engineName.substringBefore(" ")}:${it.direction.label.first()}" }
+                                if (activeNames.isNotEmpty()) append(" ($activeNames)")
+                            }
+                            Text(
+                                text = v2Summary,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                color = IceCyan
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // 0. XAUUSD Investment Committee (4 Desk Seats + Grounding Stamp)
         item {
             val committee = XauCommittee.evaluate(snapshot)

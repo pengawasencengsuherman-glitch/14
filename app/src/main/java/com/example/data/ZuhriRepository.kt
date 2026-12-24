@@ -1,11 +1,15 @@
 package com.example.data
 
+import com.example.core.AcademicEngineSignal
+import com.example.core.AcademicQuantEngines
 import com.example.core.AdaptiveWeightTracker
 import com.example.core.ApexDirection
 import com.example.core.ApexQuantEngine
 import com.example.core.ApexQuantSignal
 import com.example.core.AuditLogItem
 import com.example.core.ChronoFixSignal
+import com.example.core.OrthogonalEngineSignal
+import com.example.core.OrthogonalQuantEngines
 import com.example.core.PulseVolSignal
 import com.example.core.RelValSpreadSignal
 import com.example.core.SpectraQuantSignal
@@ -150,6 +154,9 @@ class ZuhriRepository(
     private var cachedChronoSignal: com.example.core.ChronoFixSignal? = null
     private var cachedRelValSignal: com.example.core.RelValSpreadSignal? = null
     private var cachedEntropySignal: EntropyKalmanSignal? = null
+    private var cachedV2Signals: List<OrthogonalEngineSignal> = emptyList()
+    private var cachedV3Signals: List<AcademicEngineSignal> = emptyList()
+    private var lastLoggedResearchKey: String? = null
     private var lastEngineEvalBasisOffset = 0.0
     private var lastEngineEvalMacroTs = 0L
 
@@ -299,7 +306,7 @@ class ZuhriRepository(
                         refreshCalendar()
                     }
                     if (sRawHistory.size < ZfCoreEngine.MIN_WARMUP_SESSIONS ||
-                        ((warmupM15Cache.size < 100 || warmupH1Cache.size < 60) && now - lastWarmupFetchAttemptMs >= 10 * 60_000L)
+                        ((warmupM15Cache.size < 100 || warmupH1Cache.size < 250) && now - lastWarmupFetchAttemptMs >= 10 * 60_000L)
                     ) {
                         bootstrapWarmupVault()
                     }
@@ -344,7 +351,7 @@ class ZuhriRepository(
                 mDef.await()
                 calDef.await()
             }
-            if (sRawHistory.size < ZfCoreEngine.MIN_WARMUP_SESSIONS || warmupM15Cache.size < 100 || warmupH1Cache.size < 60) {
+            if (sRawHistory.size < ZfCoreEngine.MIN_WARMUP_SESSIONS || warmupM15Cache.size < 100 || warmupH1Cache.size < 250) {
                 bootstrapWarmupVault()
             }
             recomputeEngineState(System.currentTimeMillis())
@@ -433,7 +440,7 @@ class ZuhriRepository(
             val (history, h1History) = coroutineScope {
                 val m15Def = async { marketClient.fetchWarmupHistory() }
                 val h1Def = async {
-                    if (warmupH1Cache.size < 60) marketClient.fetchWarmupH1History() else warmupH1Cache
+                    if (warmupH1Cache.size < 250) marketClient.fetchWarmupH1History() else warmupH1Cache
                 }
                 m15Def.await() to h1Def.await()
             }
@@ -575,7 +582,7 @@ class ZuhriRepository(
                     .associateBy { it.timestampMs }
                     .values
                     .sortedBy { it.timestampMs }
-                    .takeLast(1200)
+                    .takeLast(6000)
             }
         }
     }
@@ -1022,6 +1029,24 @@ class ZuhriRepository(
                     extraCostPerOzUsd = extraCostPerOz
                 ).also { cachedEntropySignal = it }
             } else prevEntropy
+
+            // Evaluate Orthogonal V2 (7) & Academic V3 (3) outside suspend CFG bloat
+            val researchOut = evaluateResearchShadow(
+                h1 = h1,
+                calOffsetUsd = calM15.offsetUsd,
+                calSkippedAnomaly = calM15.wasSkippedAnomaly,
+                nowMs = nowMs,
+                shouldEval = shouldEvalCompanions,
+                effectiveSpread = effectiveSpread,
+                config = config
+            )
+            val v2Signals = researchOut.v2Signals
+            val v3Signals = researchOut.v3Signals
+            val researchConsensusLabel = researchOut.label
+            if (researchOut.auditLogDetail != null) {
+                logAudit("INFO", "[SHADOW V2/V3] $researchConsensusLabel", researchOut.auditLogDetail)
+            }
+
             if (shouldEvalCompanions) {
                 lastEngineEvalAtMs = nowMs
                 lastEngineEvalMid = currentMid
@@ -1278,6 +1303,9 @@ class ZuhriRepository(
                 chronoSignal = chronoSignal,
                 relValSignal = relValSignal,
                 entropySignal = entropySignal,
+                orthogonalV2Signals = v2Signals,
+                academicV3Signals = v3Signals,
+                researchConsensusLabel = researchConsensusLabel,
                 globalSafety = globalSafety,
                 pullbackZone = pullbackZone,
                 keyLevels = computedKeyLevels,
@@ -1710,5 +1738,76 @@ class ZuhriRepository(
             ?: relValSignal.takeIf { it.isActionable }?.let { Triple(it.entryPrice, it.stopLoss, it.tp1Price) }
             ?: entropySignal.takeIf { it.isActionable }?.let { Triple(it.entryPrice, it.stopLoss, it.tp1Price) }
         return Triple(fallback?.first, fallback?.second, fallback?.third)
+    }
+
+    private data class ResearchShadowResult(
+        val v2Signals: List<OrthogonalEngineSignal>,
+        val v3Signals: List<AcademicEngineSignal>,
+        val label: String,
+        val auditLogDetail: String?
+    )
+
+    private fun evaluateResearchShadow(
+        h1: List<Candle>,
+        calOffsetUsd: Double,
+        calSkippedAnomaly: Boolean,
+        nowMs: Long,
+        shouldEval: Boolean,
+        effectiveSpread: Double,
+        config: EngineConfig
+    ): ResearchShadowResult {
+        val researchH1Raw = if (warmupH1Cache.size > h1.size) {
+            (warmupH1Cache + h1).associateBy { it.timestampMs }.values.sortedBy { it.timestampMs }
+        } else h1
+        val alignedH1Research = if (!calSkippedAnomaly && abs(calOffsetUsd) in 0.05..150.0) {
+            BasisCalibrator.applyOffset(researchH1Raw, calOffsetUsd)
+        } else researchH1Raw
+        val evalH1Research = BasisCalibrator.closedBarsOnly(alignedH1Research, 60L * 60_000L, nowMs)
+        val spread = effectiveSpread.coerceAtLeast(0.10)
+        val comm = config.commissionRtPerLot / config.contractSizeOz.coerceAtLeast(1.0)
+        val v2 = if (shouldEval || cachedV2Signals.isEmpty()) {
+            OrthogonalQuantEngines.evaluateLatest(evalH1Research, spread, config.slippageBufferUsd, comm)
+                .also { cachedV2Signals = it }
+        } else cachedV2Signals
+        val v3 = if (shouldEval || cachedV3Signals.isEmpty()) {
+            AcademicQuantEngines.evaluateLatest(evalH1Research, spread, config.slippageBufferUsd, comm)
+                .also { cachedV3Signals = it }
+        } else cachedV3Signals
+        val ready = evalH1Research.size > OrthogonalQuantEngines.MIN_WARMUP_BARS
+        val label = if (!ready) {
+            "Warmup H1 ${evalH1Research.size}/${OrthogonalQuantEngines.MIN_WARMUP_BARS + 1} bar"
+        } else {
+            val v3Act = v3.filter { it.isActionable }
+            val v2Buy = v2.count { it.isActionable && it.direction == ApexDirection.BUY }
+            val v2Sell = v2.count { it.isActionable && it.direction == ApexDirection.SELL }
+            val ewmac = v3.firstOrNull { it.engineName == AcademicQuantEngines.NAME_EWMAC && it.isActionable }
+            val parts = buildList {
+                if (ewmac != null) add("EWMAC-C ${ewmac.direction.label}")
+                if (v3Act.isNotEmpty() && ewmac == null) add("V3 ${v3Act.size}/3 aktif")
+                if (v2Buy > 0 && v2Sell == 0) add("V2 $v2Buy/7 BUY")
+                if (v2Sell > 0 && v2Buy == 0) add("V2 $v2Sell/7 SELL")
+                if (v2Buy > 0 && v2Sell > 0) add("V2 campur ($v2Buy B/$v2Sell S)")
+            }
+            if (parts.isEmpty()) "Netral · H1 ${evalH1Research.size} bar siap"
+            else parts.joinToString(" · ") + " (H1 shadow)"
+        }
+        var auditDetail: String? = null
+        if (ready) {
+            val latestH1Ts = evalH1Research.last().timestampMs
+            val actionableV3 = v3.filter { it.isActionable }
+            val ewmacSig = actionableV3.firstOrNull { it.engineName == AcademicQuantEngines.NAME_EWMAC }
+            val v2Buy = v2.count { it.isActionable && it.direction == ApexDirection.BUY }
+            val v2Sell = v2.count { it.isActionable && it.direction == ApexDirection.SELL }
+            val shouldLog = ewmacSig != null || actionableV3.size >= 2 || v2Buy >= 3 || v2Sell >= 3
+            val rKey = "$latestH1Ts|${ewmacSig?.direction?.name ?: "N"}|${v2Buy}B${v2Sell}S"
+            if (shouldLog && rKey != lastLoggedResearchKey) {
+                lastLoggedResearchKey = rKey
+                auditDetail = "Paper/shadow H1 (bukan auto-entry): " + (
+                    actionableV3.map { "${it.engineName} ${it.direction.label}" } +
+                        v2.filter { it.isActionable }.map { "${it.engineName} ${it.direction.label}" }
+                    ).joinToString(", ")
+            }
+        }
+        return ResearchShadowResult(v2, v3, label, auditDetail)
     }
 }

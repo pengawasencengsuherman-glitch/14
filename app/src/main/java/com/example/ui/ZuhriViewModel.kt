@@ -96,6 +96,9 @@ class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
     private val _backtestPreset = MutableStateFlow(BacktestPreset.NO_NY_WHIPSAW)
     val backtestPreset: StateFlow<BacktestPreset> = _backtestPreset.asStateFlow()
 
+    private val _backtestUseAtrTrail = MutableStateFlow(true)
+    val backtestUseAtrTrail: StateFlow<Boolean> = _backtestUseAtrTrail.asStateFlow()
+
     private val _isRunningBacktest = MutableStateFlow(false)
     val isRunningBacktest: StateFlow<Boolean> = _isRunningBacktest.asStateFlow()
 
@@ -318,10 +321,15 @@ class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
         _backtestPreset.value = preset
     }
 
+    fun setBacktestUseAtrTrail(useTrail: Boolean) {
+        _backtestUseAtrTrail.value = useTrail
+    }
+
     fun runHistoricalBacktest() {
         if (_isRunningBacktest.value) return
         _isRunningBacktest.value = true
         val preset = _backtestPreset.value
+        val useAtrTrail = _backtestUseAtrTrail.value
         viewModelScope.launch {
             val snap = snapshot.value
             val cfg = config.value
@@ -361,7 +369,8 @@ class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
                     skipHighVoteExhaustion = preset.skipHighVoteExhaustion,
                     useOrthogonalV2 = preset == BacktestPreset.ORTHOGONAL_V2,
                     useAcademicV3 = preset == BacktestPreset.ACADEMIC_V3,
-                    useAllEnginesRecap = preset == BacktestPreset.ALL_ENGINES_RECAP
+                    useAllEnginesRecap = preset == BacktestPreset.ALL_ENGINES_RECAP,
+                    useAtrTrailingStop = useAtrTrail
                 )
                 if (calResM15.wasSkippedAnomaly) {
                     rawReport.copy(

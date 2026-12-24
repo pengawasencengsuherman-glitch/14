@@ -1172,7 +1172,8 @@ class ZuhriRepository(
 
             // Evaluate open Bid/Ask shadow paper trades (max 3 concurrent) against fresh live quote only
             if (activeShadows.isNotEmpty() && effectiveQuote != null && staleSec <= 20.0) {
-                val shadowCostPerOz = effectiveSpread + extraCostPerOz
+                // Entry (Ask/Bid) and exit (Bid/Ask) already incur the full spread once — only add slippage & commission here.
+                val shadowCostPerOz = extraCostPerOz
                 var statsDirty = false
                 val remaining = ArrayList<ShadowPositionRecord>(activeShadows.size)
                 for (openShadow in activeShadows) {

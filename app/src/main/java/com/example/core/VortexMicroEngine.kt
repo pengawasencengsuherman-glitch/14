@@ -318,19 +318,21 @@ object VortexMicroEngine {
         fun mfiAt(endExclusive: Int): Pair<Double, Boolean> {
             var posFlow = 0.0
             var negFlow = 0.0
-            var hasVolume = false
             val start = max(1, endExclusive - period)
+            // Use real volume ONLY when every bar in the window has volume > 0 so volume and range proxies are never mixed.
+            var allHaveVolume = true
+            for (i in start until endExclusive) {
+                if (candles[i].volume <= 0.0) {
+                    allHaveVolume = false
+                    break
+                }
+            }
             for (i in start until endExclusive) {
                 val c = candles[i]
                 val p = candles[i - 1]
                 val tpNow = (c.high + c.low + c.close) / 3.0
                 val tpPrev = (p.high + p.low + p.close) / 3.0
-                val vol = if (c.volume > 0.0) {
-                    hasVolume = true
-                    c.volume
-                } else {
-                    max(c.high - c.low, 0.25)
-                }
+                val vol = if (allHaveVolume) c.volume else max(c.high - c.low, 0.25)
                 val mf = tpNow * vol
                 if (tpNow > tpPrev) posFlow += mf
                 else if (tpNow < tpPrev) negFlow += mf
@@ -341,7 +343,7 @@ object VortexMicroEngine {
                 posFlow + negFlow <= 1e-9 -> 50.0
                 else -> 100.0 - (100.0 / (1.0 + (posFlow / negFlow)))
             }
-            return valMfi to hasVolume
+            return valMfi to allHaveVolume
         }
         val (mfi, hasVolume) = mfiAt(candles.size)
         val prevMfi = if (candles.size > period + 1) mfiAt(candles.size - 1).first else mfi
@@ -417,10 +419,6 @@ object VortexMicroEngine {
                 Triple(1, String.format(Locale.US, "Bull OB %.1f", bullObMid), "BULL OB")
             bearActive ->
                 Triple(-1, String.format(Locale.US, "Bear OB %.1f", bearObMid), "BEAR OB")
-            bullValid && price > bullObMid + nearDist * 2.2 && (!bearValid || bearObMid < bullObMid) ->
-                Triple(1, String.format(Locale.US, "Di atas OB %.1f", bullObMid), "DI ATAS OB")
-            bearValid && price < bearObMid - nearDist * 2.2 && (!bullValid || bullObMid > bearObMid) ->
-                Triple(-1, String.format(Locale.US, "Di bawah OB %.1f", bearObMid), "DI BAWAH OB")
             else -> Triple(0, "Tanpa OB dekat", "NETRAL")
         }
     }

@@ -144,7 +144,7 @@ object ShadowPositionEvaluator {
         val initialSlDist = abs(openShadow.entry - openShadow.sl).coerceAtLeast(0.5)
         val tpDist = abs(openShadow.tp1 - openShadow.entry).coerceAtLeast(0.5)
         val safeCostUsd = if (costPerOzUsd.isFinite()) costPerOzUsd.coerceAtLeast(0.0) else 0.0
-        val costR = (safeCostUsd / initialSlDist).coerceIn(0.0, 0.5)
+        val costR = (safeCostUsd / initialSlDist).coerceAtLeast(0.0)
         val activeSl = if (openShadow.movedToBe) openShadow.entry else openShadow.sl
         val hitSl = if (openShadow.dir == SignalDirection.BUY) exitPrice <= activeSl else exitPrice >= activeSl
         val hitTp = if (openShadow.dir == SignalDirection.BUY) exitPrice >= openShadow.tp1 else exitPrice <= openShadow.tp1
@@ -177,8 +177,7 @@ object ShadowPositionEvaluator {
         }
         if (openShadow.openedAtMs > 0L && nowMs > 0L && maxHoldMs > 0L && nowMs >= openShadow.openedAtMs + maxHoldMs) {
             val rawR = (if (openShadow.dir == SignalDirection.BUY) exitPrice - openShadow.entry else openShadow.entry - exitPrice) / initialSlDist
-            val boundedR = (rawR - costR).coerceIn(-(1.0 + costR), (tpDist / initialSlDist).coerceAtLeast(1.0))
-            return ShadowStepResult.TimeStop(realizedR = boundedR)
+            return ShadowStepResult.TimeStop(realizedR = rawR - costR)
         }
         return ShadowStepResult.Keep(openShadow, justMovedToBe = false)
     }

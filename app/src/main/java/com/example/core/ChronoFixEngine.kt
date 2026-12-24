@@ -97,7 +97,7 @@ object ChronoFixEngine {
         val isWeekendOrThin = utcDow == Calendar.SATURDAY ||
             (utcDow == Calendar.SUNDAY && utcHour < 23) ||
             (utcDow == Calendar.FRIDAY && nyMins >= 16 * 60)
-        val isRollover = utcHour in 21..22
+        val isRollover = MarketSessionClock.isNyRolloverBlackout(nowMs)
         val isLondonActive = ldnMins in (7 * 60 + 45)..(16 * 60 + 30)
         val isNyActive = nyMins in (8 * 60)..(16 * 60)
         val isPrimeWindow = !isWeekendOrThin && !isRollover && (isLondonActive || isNyActive)
@@ -134,16 +134,11 @@ object ChronoFixEngine {
         // 4. Intraday Session Drift vs Asian Mid (overextension protected)
         val (driftVote, driftReadout) = computeSessionDrift(entry, resolvedAh, resolvedAl, atr14)
 
-        // 5. Real Liquidity & Time-of-Week Guard (never forces direction on its own; confirms tradable hours)
-        val guardVote = when {
-            !isPrimeWindow -> 0
-            sweepVote != 0 && orbVote != 0 && sweepVote == orbVote -> sweepVote
-            fixVote != 0 && driftVote != 0 && fixVote == driftVote -> fixVote
-            else -> 0
-        }
+        // 5. Real Liquidity & Time-of-Week Guard (pure gate; never duplicates directional votes)
+        val guardVote = 0
         val guardReadout = when {
             isWeekendOrThin -> "Sesi tipis/akhir pekan"
-            isRollover -> "Rollover UTC 21–22"
+            isRollover -> "Rollover NY 16:50–18:15 ET"
             isAmFixWindow -> "Jendela LBMA AM Fix"
             isPmFixWindow -> "Jendela LBMA PM Fix"
             isPrimeWindow -> "Likuiditas prima ($windowLabel)"
@@ -151,11 +146,11 @@ object ChronoFixEngine {
         }
 
         val factors = listOf(
-            ChronoFactorVote("asia_sweep", "Sweep Range Asia", sweepReadout, sweepVote, 0.24),
-            ChronoFactorVote("fix_window", "Arus LBMA Fix Flow", fixReadout, fixVote, 0.20),
-            ChronoFactorVote("orb", "Opening Range (ORB)", orbReadout, orbVote, 0.22),
-            ChronoFactorVote("sess_drift", "Drift vs Tengah Asia", driftReadout, driftVote, 0.18),
-            ChronoFactorVote("tod_guard", "Filter Jam Likuiditas", guardReadout, guardVote, 0.16)
+            ChronoFactorVote("asia_sweep", "Sweep Range Asia", sweepReadout, sweepVote, 0.28),
+            ChronoFactorVote("fix_window", "Arus LBMA Fix Flow", fixReadout, fixVote, 0.24),
+            ChronoFactorVote("orb", "Opening Range (ORB)", orbReadout, orbVote, 0.26),
+            ChronoFactorVote("sess_drift", "Drift vs Tengah Asia", driftReadout, driftVote, 0.22),
+            ChronoFactorVote("tod_guard", "Filter Jam Likuiditas", guardReadout, guardVote, 0.00)
         )
 
         val rawScore = factors.sumOf { it.vote * it.weight }

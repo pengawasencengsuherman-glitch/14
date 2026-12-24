@@ -142,28 +142,24 @@ object RelValSpreadEngine {
             0 to if (basisAnomalySkipped) "Basis anomali (dilewati)" else "Basis futures netral"
         }
 
-        // 5. Cross-Asset Dispersion / Agreement Guard (never fires on conflict)
+        // 5. Cross-Asset Dispersion / Conflict Guard (pure veto indicator; never duplicates directional votes)
         val rawVotes = listOf(gsrVote, alphaVote, elVote, basisVote)
         val posCount = rawVotes.count { it > 0 }
         val negCount = rawVotes.count { it < 0 }
-        val dispVote = when {
-            posCount >= 2 && negCount == 0 -> 1
-            negCount >= 2 && posCount == 0 -> -1
-            else -> 0
-        }
+        val dispVote = 0
         val dispReadout = when {
             onlineInputs < 2 -> "Feed lintas aset < 2"
             posCount > 0 && negCount > 0 -> "Dispersi konflik ($posCount vs $negCount)"
-            dispVote != 0 -> "Selaras ($onlineInputs aset aktif)"
+            posCount >= 2 || negCount >= 2 -> "Selaras ($onlineInputs aset aktif)"
             else -> "Netral ($onlineInputs aset aktif)"
         }
 
         val factors = listOf(
-            RelValFactorVote("gsr_rel", "Spread Rasio Emas/Perak", gsrReadout, gsrVote, 0.24),
-            RelValFactorVote("dxy_alpha", "Alpha XAU vs DXY Beta", alphaReadout, alphaVote, 0.26),
-            RelValFactorVote("yield_el", "Elastisitas Yield US10Y", elReadout, elVote, 0.20),
-            RelValFactorVote("basis_z", "Basis Spot vs Futures", basisReadout, basisVote, 0.14),
-            RelValFactorVote("rv_disp", "Konsistensi Lintas Aset", dispReadout, dispVote, 0.16)
+            RelValFactorVote("gsr_rel", "Spread Rasio Emas/Perak", gsrReadout, gsrVote, 0.29),
+            RelValFactorVote("dxy_alpha", "Alpha XAU vs DXY Beta", alphaReadout, alphaVote, 0.31),
+            RelValFactorVote("yield_el", "Elastisitas Yield US10Y", elReadout, elVote, 0.24),
+            RelValFactorVote("basis_z", "Basis Spot vs Futures", basisReadout, basisVote, 0.16),
+            RelValFactorVote("rv_disp", "Konsistensi Lintas Aset", dispReadout, dispVote, 0.00)
         )
 
         val isAlive = entry.isFinite() && entry > 0.0 && (candlesM15.size < 14 || (rawAtr14 > 0.25 && rawAtr14 / entry >= 0.00035))

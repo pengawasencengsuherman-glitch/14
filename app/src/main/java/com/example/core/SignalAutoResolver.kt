@@ -51,9 +51,9 @@ object SignalAutoResolver {
         // 1. Check closed M15 candles whose open occurs at or AFTER signal timestamp (prevents mid-bar lookahead)
         for (bar in candlesM15AfterSignal) {
             if (bar.timestampMs < signal.timestampMs) continue
-            // Realistic Ask estimate on SELL exits (Bid candle + spread)
-            val exitHigh = if (isBuy) bar.high else bar.high + spreadRef
-            val exitLow = if (isBuy) bar.low else bar.low + spreadRef
+            // Symmetric mid-basis candle check: full spread/slippage/commission is already deducted once via costR
+            val exitHigh = bar.high
+            val exitLow = bar.low
             val hitSl = if (isBuy) exitLow <= activeSl else exitHigh >= activeSl
             val hitTp = if (isBuy) exitHigh >= signal.tp1Price else exitLow <= signal.tp1Price
             if (hitSl) {
@@ -149,16 +149,15 @@ object SignalAutoResolver {
                 val lastClose = candlesM15AfterSignal
                     .lastOrNull { it.timestampMs >= signal.timestampMs }
                     ?.close ?: signal.entryPrice
-                if (isBuy) lastClose else lastClose + spreadRef
+                lastClose
             }
             val rawR = (if (isBuy) exitRef - signal.entryPrice else signal.entryPrice - exitRef) / slDist
             val netR = rawR - costR
-            val boundedR = netR.coerceIn(-1.0 - costR, signal.netRr.coerceAtLeast(1.0))
             return AutoResolveOutcome(
                 signalKey = signal.idempotencyKey,
                 newStatus = SignalStatus.TIME_STOP,
-                realizedR = boundedR,
-                reason = String.format(Locale.US, "Otomatis TIME-STOP (%+.2fR net biaya) setelah %d bar M15.", boundedR, signal.playbook.timeStopBars),
+                realizedR = netR,
+                reason = String.format(Locale.US, "Otomatis TIME-STOP (%+.2fR net biaya) setelah %d bar M15.", netR, signal.playbook.timeStopBars),
                 crossedOneR = movedToBe
             )
         }

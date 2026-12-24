@@ -26,11 +26,51 @@ data class BacktestRow(
     val beMaxDrawdownR: Double = maxDrawdownR,
     val maxLossStreak: Int = 0,
     val top3WinSharePct: Double = 0.0,
-    val highCostTrades: Int = 0
+    val highCostTrades: Int = 0,
+    val expectancyR: Double = if (totalTrades > 0) totalNetR / totalTrades else 0.0,
+    val worstTradeR: Double = 0.0,
+    val p5R: Double = 0.0,
+    val p1R: Double = 0.0,
+    val cvar5R: Double = 0.0,
+    val tp1Wins: Int = 0,
+    val beWinRatePct: Double = winRatePct,
+    val beProfitFactor: Double = profitFactor,
+    val beExpectancyR: Double = if (totalTrades > 0) beProtectedNetR / totalTrades else 0.0,
+    val beWorstTradeR: Double = worstTradeR
 ) {
     val isHealthy: Boolean
         get() = totalTrades >= 5 && profitFactor >= 1.15 && winRatePct >= 40.0
 }
+
+@Immutable
+data class WalkForwardFoldResult(
+    val foldIndex: Int,
+    val trainStartBar: Int,
+    val trainEndBar: Int,
+    val purgeEndBar: Int,
+    val testStartBar: Int,
+    val testEndBar: Int,
+    val trainRow: BacktestRow,
+    val testRow: BacktestRow
+)
+
+@Immutable
+data class RollingWalkForwardReport(
+    val folds: List<WalkForwardFoldResult>,
+    val totalOosTrades: Int,
+    val oosNetR: Double,
+    val oosExpectancyR: Double,
+    val oosWinRatePct: Double,
+    val oosProfitFactor: Double,
+    val oosMaxDrawdownR: Double,
+    val oosWorstTradeR: Double,
+    val oosP5R: Double,
+    val oosP1R: Double,
+    val oosCvar5R: Double,
+    val oosBeNetR: Double,
+    val oosBeProfitFactor: Double,
+    val summary: String
+)
 
 @Immutable
 data class BacktestTradeRecord(
@@ -149,7 +189,10 @@ object BacktestEngine {
         closeBeforeGap: Boolean = true,
         skipHighVoteExhaustion: Boolean = false
     ): BacktestReport {
-        val sortedM15 = candlesM15.sortedBy { it.timestampMs }.distinctBy { it.timestampMs }
+        val rawSortedM15 = candlesM15.sortedBy { it.timestampMs }.distinctBy { it.timestampMs }
+        val safeBasisOffset = if (basisOffsetUsd.isFinite()) basisOffsetUsd else 0.0
+        val applyBasis = abs(safeBasisOffset) in 0.05..150.0
+        val sortedM15 = if (applyBasis) BasisCalibrator.applyOffset(rawSortedM15, safeBasisOffset) else rawSortedM15
         if (sortedM15.size < 65) {
             return BacktestReport(
                 barsTested = sortedM15.size,
@@ -181,7 +224,8 @@ object BacktestEngine {
         val oosStats = TradeAccumulator("Konsensus OOS (40%)")
 
         val tradeLog = ArrayList<BacktestTradeRecord>()
-        val sortedH1 = candlesH1.sortedBy { it.timestampMs }.distinctBy { it.timestampMs }
+        val rawSortedH1 = candlesH1.sortedBy { it.timestampMs }.distinctBy { it.timestampMs }
+        val sortedH1 = if (applyBasis) BasisCalibrator.applyOffset(rawSortedH1, safeBasisOffset) else rawSortedH1
         var h1EndIdx = 0
         var rolloverSkippedBars = 0
         var nyOpenSkippedBars = 0
@@ -386,7 +430,6 @@ object BacktestEngine {
                         if (geom != null && passesSlFloor(geom.entryPrice, geom.stopLoss)) {
                             val raw = simulateTrade(dir, geom.entryPrice, geom.stopLoss, geom.tp1Price, barSpreadUsd, barTotalCostUsd, futureBars, false, bar.timestampMs, closeBeforeGap)
                             val be = simulateTrade(dir, geom.entryPrice, geom.stopLoss, geom.tp1Price, barSpreadUsd, barTotalCostUsd, futureBars, true, bar.timestampMs, closeBeforeGap)
-                            if (raw.exitReason == "GAP_EXIT") gapClosedCount++
                             val closeIdx = i + raw.barsHeld
                             val closeTs = sortedM15.getOrNull(closeIdx)?.timestampMs?.plus(M15_MS) ?: (m15CloseMs + raw.barsHeld * M15_MS)
                             consStats.record(raw, be, closeIdx)
@@ -493,7 +536,6 @@ object BacktestEngine {
             "rollover NY spread 1.8×"
         }
         val highCostNote = if (totalHighCostTrades > 0) " · ⚠ $totalHighCostTrades trade biaya >0.50R" else ""
-        val safeBasisOffset = if (basisOffsetUsd.isFinite()) basisOffsetUsd else 0.0
         val basisNote = if (abs(safeBasisOffset) >= 0.05) {
             String.format(Locale.US, " · basis statis %+.2f USD", safeBasisOffset)
         } else ""
@@ -538,7 +580,7 @@ object BacktestEngine {
             rows = rows,
             note = String.format(
                 Locale.US,
-                "Uji konservatif %d bar M15 bebas lookahead (window penuh 160 M15 / 120 H1, geometri median SL/TP, SL duluan, Bid/Ask SELL +spread, %s, biaya dasar $%.2f/oz tanpa cap 0.5R%s%s%s). %s mencakup %s. (ZF-Core, RELVAL-G & MACRO-X khusus live.)",
+                "Uji konservatif %d bar M15 bebas lookahead (window penuh 160 M15 / 120 H1, geometri median SL/TP, SL duluan, biaya simetris BUY/SELL tanpa double-charge spread, tanpa clip tail-loss, %s, biaya dasar $%.2f/oz tanpa cap 0.5R%s%s%s). %s mencakup %s. (ZF-Core, RELVAL-G & MACRO-X khusus live.)",
                 barsTested, rolloverNote, totalCostUsd, highCostNote, basisNote, filterNote, consName, consEnginesText
             ),
             walkForwardSummary = wfSummary,
@@ -635,6 +677,16 @@ object BacktestEngine {
             .put("maxLossStreak", r.maxLossStreak)
             .put("top3WinSharePct", r.top3WinSharePct)
             .put("highCostTrades", r.highCostTrades)
+            .put("expectancyR", r.expectancyR)
+            .put("worstTradeR", r.worstTradeR)
+            .put("p5R", r.p5R)
+            .put("p1R", r.p1R)
+            .put("cvar5R", r.cvar5R)
+            .put("tp1Wins", r.tp1Wins)
+            .put("beWinRatePct", r.beWinRatePct)
+            .put("beProfitFactor", r.beProfitFactor)
+            .put("beExpectancyR", r.beExpectancyR)
+            .put("beWorstTradeR", r.beWorstTradeR)
 
         val rowsArr = JSONArray()
         report.rows.forEach { rowsArr.put(rowToJson(it)) }
@@ -682,12 +734,209 @@ object BacktestEngine {
             .toString(2)
     }
 
+    /**
+     * Purged rolling walk-forward evaluation across sequential OOS folds.
+     * Leaves an embargo gap of [maxBarsToHold] bars between each train end and test start
+     * so no open position can leak across fold boundaries.
+     */
+    fun runRollingWalkForward(
+        candlesM15: List<Candle>,
+        candlesH1: List<Candle>,
+        foldCount: Int = 4,
+        trainFraction: Double = 0.50,
+        spreadUsd: Double = 0.25,
+        slippageUsd: Double = 0.20,
+        commissionPerOzUsd: Double = 0.07,
+        maxBarsToHold: Int = 24,
+        enforceRolloverVeto: Boolean = true,
+        minSlPct: Double = 0.0,
+        minConsensusEngines: Int = 2,
+        includePulseV: Boolean = true
+    ): RollingWalkForwardReport {
+        val sortedM15 = candlesM15.sortedBy { it.timestampMs }.distinctBy { it.timestampMs }
+        val sortedH1 = candlesH1.sortedBy { it.timestampMs }.distinctBy { it.timestampMs }
+        val warmup = 45
+        val usable = sortedM15.size - warmup - 3
+        val safeFolds = foldCount.coerceIn(1, 8)
+        if (usable < 120) {
+            return RollingWalkForwardReport(
+                folds = emptyList(),
+                totalOosTrades = 0,
+                oosNetR = 0.0,
+                oosExpectancyR = 0.0,
+                oosWinRatePct = 0.0,
+                oosProfitFactor = 0.0,
+                oosMaxDrawdownR = 0.0,
+                oosWorstTradeR = 0.0,
+                oosP5R = 0.0,
+                oosP1R = 0.0,
+                oosCvar5R = 0.0,
+                oosBeNetR = 0.0,
+                oosBeProfitFactor = 0.0,
+                summary = "Data M15 tidak cukup untuk rolling walk-forward (butuh ≥168 bar)."
+            )
+        }
+        val baseReport = run(
+            candlesM15 = sortedM15,
+            candlesH1 = sortedH1,
+            spreadUsd = spreadUsd,
+            slippageUsd = slippageUsd,
+            commissionPerOzUsd = commissionPerOzUsd,
+            maxBarsToHold = maxBarsToHold,
+            enforceRolloverVeto = enforceRolloverVeto,
+            minSlPct = minSlPct,
+            minConsensusEngines = minConsensusEngines,
+            includePulseV = includePulseV
+        )
+        val consTrades = baseReport.trades.filter { it.engineName == baseReport.consensusRowName }.sortedBy { it.openTsMs }
+        val startIdx = max(warmup, sortedM15.size - 1400)
+        val endIdx = sortedM15.size - 3
+        val span = endIdx - startIdx
+        val trainSize = (span * trainFraction.coerceIn(0.30, 0.75)).toInt()
+        val remaining = (span - trainSize).coerceAtLeast(1)
+        val testStep = max(24, remaining / safeFolds)
+
+        val folds = ArrayList<WalkForwardFoldResult>()
+        val allOosRaw = ArrayList<Double>()
+        val allOosBe = ArrayList<Double>()
+        var oosWins = 0
+        var oosLosses = 0
+        var oosSumWin = 0.0
+        var oosSumLoss = 0.0
+        var oosBeSumWin = 0.0
+        var oosBeSumLoss = 0.0
+        var eq = 0.0
+        var peak = 0.0
+        var maxDd = 0.0
+        var beEq = 0.0
+
+        for (f in 0 until safeFolds) {
+            val testStartBar = startIdx + trainSize + f * testStep
+            val testEndBar = if (f == safeFolds - 1) endIdx else min(endIdx, testStartBar + testStep)
+            if (testStartBar >= endIdx - 3) break
+            val purgeEndBar = testStartBar
+            val trainEndBar = max(startIdx + 1, testStartBar - maxBarsToHold)
+            val trainStartBar = max(startIdx, trainEndBar - trainSize)
+
+            val trStartTs = sortedM15[trainStartBar].timestampMs
+            val trEndTs = sortedM15[trainEndBar].timestampMs
+            val teStartTs = sortedM15[testStartBar].timestampMs
+            val teEndTs = sortedM15[min(testEndBar, sortedM15.lastIndex)].timestampMs + M15_MS
+
+            val trainAcc = TradeAccumulator("Fold${f + 1}-IS")
+            val testAcc = TradeAccumulator("Fold${f + 1}-OOS")
+
+            for (t in consTrades) {
+                if (t.openTsMs >= trStartTs && t.closeTsMs <= trEndTs) {
+                    trainAcc.record(
+                        SimOutcome(t.rawNetR, t.barsHeld, t.costR, t.exitReason),
+                        SimOutcome(t.beProtectedNetR, t.barsHeld, t.costR, t.exitReason),
+                        0
+                    )
+                } else if (t.openTsMs >= teStartTs && t.closeTsMs <= teEndTs) {
+                    testAcc.record(
+                        SimOutcome(t.rawNetR, t.barsHeld, t.costR, t.exitReason),
+                        SimOutcome(t.beProtectedNetR, t.barsHeld, t.costR, t.exitReason),
+                        0
+                    )
+                    allOosRaw.add(t.rawNetR)
+                    allOosBe.add(t.beProtectedNetR)
+                    if (t.rawNetR > 0.0) {
+                        oosWins++
+                        oosSumWin += t.rawNetR
+                    } else {
+                        oosLosses++
+                        oosSumLoss += abs(t.rawNetR)
+                    }
+                    if (t.beProtectedNetR > 0.0) oosBeSumWin += t.beProtectedNetR else oosBeSumLoss += abs(t.beProtectedNetR)
+                    eq += t.rawNetR
+                    if (eq > peak) peak = eq
+                    val dd = peak - eq
+                    if (dd > maxDd) maxDd = dd
+                    beEq += t.beProtectedNetR
+                }
+            }
+            folds.add(
+                WalkForwardFoldResult(
+                    foldIndex = f + 1,
+                    trainStartBar = trainStartBar,
+                    trainEndBar = trainEndBar,
+                    purgeEndBar = purgeEndBar,
+                    testStartBar = testStartBar,
+                    testEndBar = testEndBar,
+                    trainRow = trainAcc.toRow(),
+                    testRow = testAcc.toRow()
+                )
+            )
+        }
+
+        val totalOos = allOosRaw.size
+        val oosWr = if (totalOos > 0) (oosWins.toDouble() / totalOos) * 100.0 else 0.0
+        val oosExp = if (totalOos > 0) eq / totalOos else 0.0
+        val oosPf = when {
+            oosSumLoss > 1e-6 -> oosSumWin / oosSumLoss
+            oosSumWin > 0.0 -> 9.99
+            else -> 0.0
+        }
+        val oosBePf = when {
+            oosBeSumLoss > 1e-6 -> oosBeSumWin / oosBeSumLoss
+            oosBeSumWin > 0.0 -> 9.99
+            else -> 0.0
+        }
+        val tail = computeTailStats(allOosRaw)
+        val summary = String.format(
+            Locale.US,
+            "Rolling WF (%d fold, embargo %d bar): N=%d · Net %+.2fR (BE %+.2fR) · Exp %+.3fR · WR %.1f%% · PF %.2f · DD %.2fR · Worst %.2fR · P5 %.2fR · CVaR5 %.2fR",
+            folds.size, maxBarsToHold, totalOos, eq, beEq, oosExp, oosWr, oosPf, maxDd, tail.worst, tail.p5, tail.cvar5
+        )
+        return RollingWalkForwardReport(
+            folds = folds,
+            totalOosTrades = totalOos,
+            oosNetR = eq,
+            oosExpectancyR = oosExp,
+            oosWinRatePct = oosWr,
+            oosProfitFactor = oosPf,
+            oosMaxDrawdownR = maxDd,
+            oosWorstTradeR = tail.worst,
+            oosP5R = tail.p5,
+            oosP1R = tail.p1,
+            oosCvar5R = tail.cvar5,
+            oosBeNetR = beEq,
+            oosBeProfitFactor = oosBePf,
+            summary = summary
+        )
+    }
+
+    private data class TailStats(val worst: Double, val p5: Double, val p1: Double, val cvar5: Double)
+
+    private fun computeTailStats(values: List<Double>): TailStats {
+        if (values.isEmpty()) return TailStats(0.0, 0.0, 0.0, 0.0)
+        val sorted = values.sorted()
+        val n = sorted.size
+        fun pct(p: Double): Double {
+            if (n == 1) return sorted[0]
+            val idx = ((p / 100.0) * (n - 1)).coerceIn(0.0, (n - 1).toDouble())
+            val lo = idx.toInt()
+            val hi = min(lo + 1, n - 1)
+            val frac = idx - lo
+            return sorted[lo] + (sorted[hi] - sorted[lo]) * frac
+        }
+        val k = max(1, (n * 0.05).toInt())
+        val cvar5 = sorted.take(k).average()
+        return TailStats(
+            worst = sorted.first(),
+            p5 = pct(5.0),
+            p1 = pct(1.0),
+            cvar5 = cvar5
+        )
+    }
+
     private fun simulateTrade(
         dir: ApexDirection,
         entry: Double,
         sl: Double,
         tp1: Double,
-        barSpreadUsd: Double,
+        @Suppress("UNUSED_PARAMETER") barSpreadUsd: Double,
         totalCostUsd: Double,
         futureBars: List<Candle>,
         enableBeAtOneR: Boolean,
@@ -697,8 +946,8 @@ object BacktestEngine {
         val slDist = abs(entry - sl).coerceAtLeast(0.5)
         val tpDist = abs(tp1 - entry).coerceAtLeast(0.5)
         val rewardR = tpDist / slDist
+        // Symmetric mid-basis cost model: full round-trip spread + slippage + commission deducted ONCE via costR for both BUY and SELL.
         val costR = if (totalCostUsd.isFinite()) (totalCostUsd / slDist).coerceAtLeast(0.0) else 0.0
-        val spreadShift = if (dir == ApexDirection.SELL && barSpreadUsd.isFinite()) barSpreadUsd.coerceAtLeast(0.0) else 0.0
         var currentSl = sl
         var movedToBe = false
         var prevTsMs = openBarTsMs
@@ -706,11 +955,11 @@ object BacktestEngine {
         for (idx in futureBars.indices) {
             val b = futureBars[idx]
             if (closeBeforeGap && idx > 0 && (b.timestampMs - prevTsMs) > GAP_EXIT_THRESHOLD_MS) {
-                val gapExitPrice = futureBars[idx - 1].close + spreadShift
+                val gapExitPrice = futureBars[idx - 1].close
                 val rawPnl = if (dir == ApexDirection.BUY) gapExitPrice - entry else entry - gapExitPrice
                 val exitR = (rawPnl / slDist) - costR
                 return SimOutcome(
-                    netR = exitR.coerceIn(-(1.0 + costR), max(rewardR, 1.0)),
+                    netR = exitR,
                     barsHeld = idx,
                     costR = costR,
                     exitReason = "GAP_EXIT"
@@ -718,8 +967,8 @@ object BacktestEngine {
             }
             prevTsMs = b.timestampMs
 
-            val exitHigh = b.high + spreadShift
-            val exitLow = b.low + spreadShift
+            val exitHigh = b.high
+            val exitLow = b.low
             val hitSl = if (dir == ApexDirection.BUY) exitLow <= currentSl else exitHigh >= currentSl
             val hitTp = if (dir == ApexDirection.BUY) exitHigh >= tp1 else exitLow <= tp1
             if (hitSl) {
@@ -736,11 +985,11 @@ object BacktestEngine {
                 }
             }
         }
-        val lastExit = futureBars.last().close + spreadShift
+        val lastExit = futureBars.last().close
         val rawPnl = if (dir == ApexDirection.BUY) lastExit - entry else entry - lastExit
         val exitR = (rawPnl / slDist) - costR
         return SimOutcome(
-            netR = exitR.coerceIn(-(1.0 + costR), max(rewardR, 1.0)),
+            netR = exitR,
             barsHeld = futureBars.size,
             costR = costR,
             exitReason = "TIME_STOP"
@@ -751,12 +1000,16 @@ object BacktestEngine {
         var busyUntilIdx: Int = -1
         private var trades = 0
         private var wins = 0
+        private var tp1Wins = 0
         private var losses = 0
         private var breakevens = 0
         private var timeStops = 0
         private var sumWinR = 0.0
         private var sumLossR = 0.0
         private var equityR = 0.0
+        private var beWins = 0
+        private var beSumWinR = 0.0
+        private var beSumLossR = 0.0
         private var beEquityR = 0.0
         private var peakR = 0.0
         private var maxDdR = 0.0
@@ -766,13 +1019,18 @@ object BacktestEngine {
         private var maxLossStreak = 0
         private var highCostTrades = 0
         private val winRs = ArrayList<Double>()
+        private val allRawRs = ArrayList<Double>()
+        private val allBeRs = ArrayList<Double>()
 
         fun record(raw: SimOutcome, be: SimOutcome, closeIdx: Int) {
             trades++
             busyUntilIdx = closeIdx
             if (raw.costR > HIGH_COST_WARN_R) highCostTrades++
             if (raw.exitReason == "TIME_STOP") timeStops++
+            if (raw.exitReason == "TP1") tp1Wins++
             if (be.exitReason == "BE") breakevens++
+            allRawRs.add(raw.netR)
+            allBeRs.add(be.netR)
             if (raw.netR > 0.0) {
                 wins++
                 sumWinR += raw.netR
@@ -783,6 +1041,12 @@ object BacktestEngine {
                 sumLossR += abs(raw.netR)
                 currentLossStreak++
                 if (currentLossStreak > maxLossStreak) maxLossStreak = currentLossStreak
+            }
+            if (be.netR > 0.0) {
+                beWins++
+                beSumWinR += be.netR
+            } else {
+                beSumLossR += abs(be.netR)
             }
             equityR += raw.netR
             if (equityR > peakR) peakR = equityR
@@ -802,8 +1066,16 @@ object BacktestEngine {
                 sumWinR > 0.0 -> 9.99
                 else -> 0.0
             }
+            val beWr = if (trades > 0) (beWins.toDouble() / trades) * 100.0 else 0.0
+            val bePf = when {
+                beSumLossR > 1e-6 -> beSumWinR / beSumLossR
+                beSumWinR > 0.0 -> 9.99
+                else -> 0.0
+            }
             val top3Sum = winRs.sortedDescending().take(3).sum()
             val top3Share = if (sumWinR > 1e-6) (top3Sum / sumWinR) * 100.0 else 0.0
+            val rawTail = computeTailStats(allRawRs)
+            val beTail = computeTailStats(allBeRs)
             return BacktestRow(
                 engineName = name,
                 totalTrades = trades,
@@ -819,7 +1091,17 @@ object BacktestEngine {
                 beMaxDrawdownR = beMaxDdR,
                 maxLossStreak = maxLossStreak,
                 top3WinSharePct = top3Share,
-                highCostTrades = highCostTrades
+                highCostTrades = highCostTrades,
+                expectancyR = if (trades > 0) equityR / trades else 0.0,
+                worstTradeR = rawTail.worst,
+                p5R = rawTail.p5,
+                p1R = rawTail.p1,
+                cvar5R = rawTail.cvar5,
+                tp1Wins = tp1Wins,
+                beWinRatePct = beWr,
+                beProfitFactor = bePf,
+                beExpectancyR = if (trades > 0) beEquityR / trades else 0.0,
+                beWorstTradeR = beTail.worst
             )
         }
     }

@@ -160,10 +160,11 @@ class V38UpgradesTest {
             regime = MarketRegime.TRENDING,
             adaptiveMultipliers = mapOf("ZF" to 0.55, "APEX" to 1.45, "STRAT" to 1.45, "PULSE" to 1.45)
         )
+        val neutralApex = apex?.copy(direction = com.example.core.ApexDirection.NEUTRAL, isActionable = false)
         val highZfWeight = DualEngineConfluence.compare(
             mainSignal = zfBuy,
             mainHtfBias = "BULLISH",
-            companion = null,
+            companion = neutralApex,
             thirdEngine = strat,
             fourthEngine = pulse,
             fifthEngine = null,
@@ -173,7 +174,7 @@ class V38UpgradesTest {
         val lowZfWeight = DualEngineConfluence.compare(
             mainSignal = zfBuy,
             mainHtfBias = "BULLISH",
-            companion = null,
+            companion = neutralApex,
             thirdEngine = strat,
             fourthEngine = pulse,
             fifthEngine = null,

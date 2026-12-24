@@ -229,12 +229,20 @@ object EntropyKalmanEngine {
         val tp2Price = if (direction == ApexDirection.SELL) entry - tp2Dist else entry + tp2Dist
         val netRr = ((tp1Dist - totalCostPerOz).coerceAtLeast(0.0)) / (slDist + totalCostPerOz)
 
+        val exhaust = if (hurst > HURST_PERSISTENT && direction != ApexDirection.NEUTRAL) {
+            MarketGuards.checkOverextension(closed, entry, direction, atr14)
+        } else {
+            OverextensionCheck(false, 0.0, null)
+        }
+
         val isActionable = direction != ApexDirection.NEUTRAL &&
+            !exhaust.isOverextended &&
             convictionPct >= ACTIONABLE_CONVICTION &&
             netRr >= MIN_NET_RR
 
         val summary = when {
             blockReason != null -> "ENTROPY-K netral ($regimeMode): $blockReason"
+            exhaust.isOverextended -> "ENTROPY-K tahan ($regimeMode): ${exhaust.reason}"
             isActionable -> String.format(
                 Locale.US,
                 "ENTROPY-K %s (%d%% · %s): H=%.2f · PE=%.2f · v=%+.1fbps · %s | Net %.2fR.",
@@ -368,7 +376,8 @@ object EntropyKalmanEngine {
         var downTriggered = false
 
         val evalStart = max(start, n - 24)
-        val refMean = if (abs(baseMean) > baseStd * 0.6) 0.0 else baseMean
+        // Smoothly shrink extreme baseline mean instead of jumping discontinuously to 0.0
+        val refMean = baseMean.coerceIn(-baseStd * 0.5, baseStd * 0.5)
         for (i in evalStart until n) {
             val r = logReturns[i]
             mUp += (r - refMean - delta)
@@ -407,18 +416,21 @@ object EntropyKalmanEngine {
             val a = series[i]
             val b = series[i + 1]
             val c = series[i + 2]
+            // Skip strictly constant/flat triples so flat markets cannot bias pattern 0 and fake low entropy,
+            // while preserving genuine 2-period oscillations (a == c, b != a).
+            if (a == b && b == c) continue
             val idx = when {
-                a <= b && b <= c -> 0 // (0,1,2)
-                a <= c && c < b -> 1  // (0,2,1)
-                b < a && a <= c -> 2  // (1,0,2)
-                b <= c && c < a -> 3  // (1,2,0)
-                c < a && a <= b -> 4  // (2,0,1)
-                else -> 5             // (2,1,0)
+                a <= b && b < c -> 0 // (0,1,2)
+                a <= c && c < b -> 1 // (0,2,1)
+                b < a && a <= c -> 2 // (1,0,2)
+                b <= c && c < a -> 3 // (1,2,0)
+                c < a && a <= b -> 4 // (2,0,1)
+                else -> 5            // (2,1,0)
             }
             counts[idx]++
             total++
         }
-        if (total == 0) return 1.0
+        if (total < 6) return 1.0
 
         var h = 0.0
         for (count in counts) {

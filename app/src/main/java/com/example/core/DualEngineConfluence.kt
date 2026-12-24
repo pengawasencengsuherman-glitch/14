@@ -247,7 +247,7 @@ object DualEngineConfluence {
 
         val totalPresent = listOf(
             true,
-            true,
+            companion != null,
             thirdEngine != null,
             fourthEngine != null,
             macroOnline,
@@ -261,7 +261,7 @@ object DualEngineConfluence {
         val activeFamilies = activeVotes.map { it.family }.toSet()
         val availFamilies = buildSet {
             add(StrategyFamily.STAT_MR)
-            add(StrategyFamily.TREND_STRUCT)
+            if (companion != null || thirdEngine != null) add(StrategyFamily.TREND_STRUCT)
             if (fourthEngine != null) add(StrategyFamily.VOL_PULSE)
             if (macroOnline || relValOnline) add(StrategyFamily.MACRO_RELVAL)
             if (sixthEngine != null || seventhEngine != null) add(StrategyFamily.AUCTION_MICRO)
@@ -279,7 +279,7 @@ object DualEngineConfluence {
         val activeWeightSum = activeVotes.sumOf { it.weight }
         val availWeightSum = listOf(
             wZf,
-            wApex,
+            if (companion != null) wApex else 0.0,
             if (thirdEngine != null) wStrat else 0.0,
             if (fourthEngine != null) wPulse else 0.0,
             if (macroOnline) wMacro else 0.0,

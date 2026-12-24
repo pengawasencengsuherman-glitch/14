@@ -261,15 +261,27 @@ class AuditFixesAndVortexTest {
     }
 
     @Test
-    fun signalAutoResolver_addsSpreadForSellCatchUpSkipsStaleQuoteAndDeductsTimeStopCost() {
+    fun signalAutoResolver_symmetricSellCatchUpSkipsStaleQuoteAndDeductsTimeStopCost() {
         val ts = 1_766_400_000_000L
         val sig = sampleSignal(dir = SignalDirection.SELL, entry = 3600.0, sl = 3606.0, tp1 = 3591.0, spread = 0.80, tsMs = ts)
-        // Bar Bid high = 3605.40; Ask estimate = 3605.40 + 0.80 = 3606.20 >= SL 3606.0 => must trigger LOSS!
-        val barHitAskSl = Candle(ts + 900_000L, 3603.0, 3605.40, 3602.0, 3604.0, 100.0)
+        // High = 3605.40 < SL 3606.0: symmetric mid-basis candle check must NOT double-charge spread to falsely trigger SL
+        val barBelowSl = Candle(ts + 900_000L, 3603.0, 3605.40, 3602.0, 3604.0, 100.0)
+        val resNoSl = SignalAutoResolver.evaluateSignal(
+            signal = sig,
+            quote = null,
+            candlesM15AfterSignal = listOf(barBelowSl),
+            nowMs = ts + 1_800_000L,
+            alreadyMovedToBe = false,
+            costPerOzUsd = 0.80
+        )
+        assertEquals(null, resNoSl)
+
+        // Bar high = 3606.10 >= SL 3606.0 => must trigger LOSS with full costR deducted once
+        val barHitSl = Candle(ts + 900_000L, 3603.0, 3606.10, 3602.0, 3604.0, 100.0)
         val resSl = SignalAutoResolver.evaluateSignal(
             signal = sig,
             quote = null,
-            candlesM15AfterSignal = listOf(barHitAskSl),
+            candlesM15AfterSignal = listOf(barHitSl),
             nowMs = ts + 1_800_000L,
             alreadyMovedToBe = false,
             costPerOzUsd = 0.80

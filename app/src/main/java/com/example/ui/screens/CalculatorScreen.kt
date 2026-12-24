@@ -422,7 +422,8 @@ fun CalculatorScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     listOf(
                         listOf(BacktestPreset.BASELINE, BacktestPreset.SL_FLOOR_TRI),
-                        listOf(BacktestPreset.NO_NY_WHIPSAW, BacktestPreset.SELECTIVE_CORE)
+                        listOf(BacktestPreset.NO_NY_WHIPSAW, BacktestPreset.SELECTIVE_CORE),
+                        listOf(BacktestPreset.ORTHOGONAL_V2)
                     ).forEach { rowPresets ->
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                             rowPresets.forEach { preset ->

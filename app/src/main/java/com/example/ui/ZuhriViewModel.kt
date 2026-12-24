@@ -358,7 +358,8 @@ class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
                     profileLabel = preset.shortLabel,
                     blockNyOpenWhipsaw = preset.blockNyOpenWhipsaw,
                     closeBeforeGap = true,
-                    skipHighVoteExhaustion = preset.skipHighVoteExhaustion
+                    skipHighVoteExhaustion = preset.skipHighVoteExhaustion,
+                    useOrthogonalV2 = preset == BacktestPreset.ORTHOGONAL_V2
                 )
                 if (calResM15.wasSkippedAnomaly) {
                     rawReport.copy(

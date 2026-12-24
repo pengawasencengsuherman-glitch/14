@@ -141,7 +141,8 @@ enum class BacktestPreset(
     BASELINE("Standar", 0.0, 2, true, false, false, false, emptySet()),
     SL_FLOOR_TRI("SL ≥0.27% · ≥3", 0.27, 3, true, false, false, false, emptySet()),
     NO_NY_WHIPSAW("!NY Open · ≥3", 0.27, 3, true, false, true, true, emptySet()),
-    SELECTIVE_CORE("Core + !NY", 0.35, 2, false, false, true, true, setOf("STRAT-X V1", "VORTEX-M V1", "APEX-Q V1"))
+    SELECTIVE_CORE("Core + !NY", 0.35, 2, false, false, true, true, setOf("STRAT-X V1", "VORTEX-M V1", "APEX-Q V1")),
+    ORTHOGONAL_V2("V2 Ortogonal", 0.0, 2, true, false, false, false, emptySet())
 }
 
 /**
@@ -187,8 +188,26 @@ object BacktestEngine {
         profileLabel: String = "Standar",
         blockNyOpenWhipsaw: Boolean = false,
         closeBeforeGap: Boolean = true,
-        skipHighVoteExhaustion: Boolean = false
+        skipHighVoteExhaustion: Boolean = false,
+        useOrthogonalV2: Boolean = false
     ): BacktestReport {
+        if (useOrthogonalV2) {
+            val preferred = if (candlesH1.size > OrthogonalQuantEngines.MIN_WARMUP_BARS + 20) candlesH1 else candlesM15
+            val gapMs = if (preferred === candlesH1) 6L * H1_MS else 3L * H1_MS
+            val maxHold = if (preferred === candlesH1) 96 else 96
+            return OrthogonalQuantBacktest.run(
+                candles = preferred,
+                spreadUsd = spreadUsd,
+                slippageUsd = slippageUsd,
+                commissionPerOzUsd = commissionPerOzUsd,
+                maxBarsToHold = maxHold,
+                gapThresholdMs = gapMs,
+                useAtrTrailingStop = false,
+                minConsensusEngines = minConsensusEngines,
+                basisOffsetUsd = basisOffsetUsd,
+                profileLabel = profileLabel
+            )
+        }
         val rawSortedM15 = candlesM15.sortedBy { it.timestampMs }.distinctBy { it.timestampMs }
         val safeBasisOffset = if (basisOffsetUsd.isFinite()) basisOffsetUsd else 0.0
         val applyBasis = abs(safeBasisOffset) in 0.05..150.0

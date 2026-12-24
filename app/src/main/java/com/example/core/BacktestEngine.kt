@@ -142,7 +142,9 @@ enum class BacktestPreset(
     SL_FLOOR_TRI("SL ≥0.27% · ≥3", 0.27, 3, true, false, false, false, emptySet()),
     NO_NY_WHIPSAW("!NY Open · ≥3", 0.27, 3, true, false, true, true, emptySet()),
     SELECTIVE_CORE("Core + !NY", 0.35, 2, false, false, true, true, setOf("STRAT-X V1", "VORTEX-M V1", "APEX-Q V1")),
-    ORTHOGONAL_V2("V2 Ortogonal", 0.0, 2, true, false, false, false, emptySet())
+    ORTHOGONAL_V2("V2 Ortogonal", 0.0, 2, true, false, false, false, emptySet()),
+    ACADEMIC_V3("Riset V3", 0.0, 2, true, false, false, false, emptySet()),
+    ALL_ENGINES_RECAP("Rekap Semua (17 Mesin)", 0.0, 2, true, false, false, false, emptySet())
 }
 
 /**
@@ -189,8 +191,37 @@ object BacktestEngine {
         blockNyOpenWhipsaw: Boolean = false,
         closeBeforeGap: Boolean = true,
         skipHighVoteExhaustion: Boolean = false,
-        useOrthogonalV2: Boolean = false
+        useOrthogonalV2: Boolean = false,
+        useAcademicV3: Boolean = false,
+        useAllEnginesRecap: Boolean = false
     ): BacktestReport {
+        if (useAllEnginesRecap) {
+            val recap = AllEnginesRecap.buildAllEnginesRecap(
+                candlesM15 = candlesM15,
+                candlesH1 = candlesH1,
+                spreadUsd = spreadUsd,
+                slippageUsd = slippageUsd,
+                commissionPerOzUsd = commissionPerOzUsd,
+                basisOffsetUsd = basisOffsetUsd,
+                useAtrTrailForV2V3 = true
+            )
+            return AllEnginesRecap.toBacktestReport(recap, max(0.10, spreadUsd + slippageUsd + commissionPerOzUsd))
+        }
+        if (useAcademicV3) {
+            val preferred = if (candlesH1.size > AcademicQuantEngines.MIN_WARMUP_BARS + 20) candlesH1 else candlesM15
+            val gapMs = if (preferred === candlesH1) 6L * H1_MS else 3L * H1_MS
+            return AllEnginesRecap.runAcademic(
+                candles = preferred,
+                spreadUsd = spreadUsd,
+                slippageUsd = slippageUsd,
+                commissionPerOzUsd = commissionPerOzUsd,
+                maxBarsToHold = 120,
+                gapThresholdMs = gapMs,
+                useAtrTrail = true,
+                basisOffsetUsd = basisOffsetUsd,
+                profileLabel = profileLabel
+            )
+        }
         if (useOrthogonalV2) {
             val preferred = if (candlesH1.size > OrthogonalQuantEngines.MIN_WARMUP_BARS + 20) candlesH1 else candlesM15
             val gapMs = if (preferred === candlesH1) 6L * H1_MS else 3L * H1_MS

@@ -423,7 +423,8 @@ fun CalculatorScreen(
                     listOf(
                         listOf(BacktestPreset.BASELINE, BacktestPreset.SL_FLOOR_TRI),
                         listOf(BacktestPreset.NO_NY_WHIPSAW, BacktestPreset.SELECTIVE_CORE),
-                        listOf(BacktestPreset.ORTHOGONAL_V2)
+                        listOf(BacktestPreset.ORTHOGONAL_V2, BacktestPreset.ACADEMIC_V3),
+                        listOf(BacktestPreset.ALL_ENGINES_RECAP)
                     ).forEach { rowPresets ->
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                             rowPresets.forEach { preset ->

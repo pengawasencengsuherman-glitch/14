@@ -359,7 +359,9 @@ class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
                     blockNyOpenWhipsaw = preset.blockNyOpenWhipsaw,
                     closeBeforeGap = true,
                     skipHighVoteExhaustion = preset.skipHighVoteExhaustion,
-                    useOrthogonalV2 = preset == BacktestPreset.ORTHOGONAL_V2
+                    useOrthogonalV2 = preset == BacktestPreset.ORTHOGONAL_V2,
+                    useAcademicV3 = preset == BacktestPreset.ACADEMIC_V3,
+                    useAllEnginesRecap = preset == BacktestPreset.ALL_ENGINES_RECAP
                 )
                 if (calResM15.wasSkippedAnomaly) {
                     rawReport.copy(

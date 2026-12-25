@@ -72,6 +72,7 @@ class SettingsStore(private val context: Context) {
         val BLOCK_NY_OPEN_WHIPSAW = booleanPreferencesKey("block_ny_open_whipsaw")
         val DAILY_SWAP_USD_PER_OZ = doublePreferencesKey("daily_swap_usd_per_oz")
         val IS_SWAP_FREE = booleanPreferencesKey("is_swap_free")
+        val ADAPTIVE_REGIME_STATS_JSON = stringPreferencesKey("adaptive_regime_stats_json")
     }
 
     private fun finiteDouble(raw: Double?, fallback: Double, min: Double, max: Double): Double {
@@ -247,6 +248,16 @@ class SettingsStore(private val context: Context) {
     suspend fun saveAdaptiveWeightsJson(json: String) {
         context.dataStore.edit { p ->
             p[Keys.ADAPTIVE_WEIGHTS_JSON] = json
+        }
+    }
+
+    suspend fun loadAdaptiveRegimeStatsJson(): String? {
+        return context.dataStore.data.first()[Keys.ADAPTIVE_REGIME_STATS_JSON]
+    }
+
+    suspend fun saveAdaptiveRegimeStatsJson(json: String) {
+        context.dataStore.edit { p ->
+            p[Keys.ADAPTIVE_REGIME_STATS_JSON] = json
         }
     }
 

@@ -166,7 +166,7 @@ class FreeMarketClient {
         val start = System.currentTimeMillis()
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "ZuhriXauV3/4.2 (Android; OkHttp)")
+            .header("User-Agent", "GoldNoteXau/4.2 (Android; OkHttp)")
             .header("Accept", "application/json")
             .build()
         client.newCall(request).execute().use { response ->

@@ -675,7 +675,7 @@ private fun ActiveSignalCard(
             OutlinedButton(
                 onClick = {
                     val cm = copyContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    cm?.setPrimaryClip(ClipData.newPlainText("Zuhri XAU Signal", SignalCopyFormatter.formatSignal(signal, brokerPriceOffsetUsd)))
+                    cm?.setPrimaryClip(ClipData.newPlainText("GoldNote XAU Signal", SignalCopyFormatter.formatSignal(signal, brokerPriceOffsetUsd)))
                     copiedActive = true
                 },
                 border = BorderStroke(1.dp, (if (copiedActive) EmeraldBuy else BullionGold).copy(alpha = 0.65f)),
@@ -1661,7 +1661,7 @@ private fun SimpleVerdictCard(
                             brokerPriceOffsetUsd = brokerPriceOffsetUsd
                         )
                         val cm = copyContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("Zuhri XAU Setup", txt))
+                        cm?.setPrimaryClip(ClipData.newPlainText("GoldNote XAU Setup", txt))
                         copiedVerdict = true
                     },
                     border = BorderStroke(1.dp, (if (copiedVerdict) EmeraldBuy else BullionGold).copy(alpha = 0.65f)),

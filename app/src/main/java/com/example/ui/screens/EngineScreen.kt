@@ -72,6 +72,106 @@ fun EngineScreen(snapshot: EngineSnapshot) {
             .testTag("engine_screen_list"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // -2. Free Public WebSocket Momentum Radar + Regime-Conditional Adaptive Brain
+        item {
+            val tape = snapshot.fastTape
+            val tapeColor = when {
+                !tape.isConnected -> InkTertiary
+                tape.burstLabel == "SURGE BUY" -> EmeraldBuy
+                tape.burstLabel == "SURGE SELL" -> CrimsonSell
+                tape.burstLabel.startsWith("DORONG") -> AmberGate
+                else -> IceCyan
+            }
+            val metaColor = when {
+                snapshot.metaQualityPct >= 68 -> EmeraldBuy
+                snapshot.metaQualityPct >= 52 -> IceCyan
+                snapshot.metaQualityPct >= 38 -> AmberGate
+                snapshot.metaQualityPct > 0 -> CrimsonSell
+                else -> InkTertiary
+            }
+            TerminalCard(
+                borderColor = if (tape.isBurstActive) tapeColor.copy(alpha = 0.7f) else HairlineBorder,
+                modifier = Modifier.testTag("speed_and_brain_card")
+            ) {
+                SectionHeader(
+                    title = "Radar Kecepatan & Otak Adaptif",
+                    badge = if (tape.isConnected) "LIVE WS" else "STANDBY",
+                    badgeColor = if (tape.isConnected) EmeraldBuy else AmberGate
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MetricCell(
+                        label = "MOMENTUM PAXG",
+                        value = tape.burstLabel,
+                        valueColor = tapeColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricCell(
+                        label = "Δ10 DETIK",
+                        value = String.format(Locale.US, "%+.2f$", tape.delta10sUsd),
+                        valueColor = when {
+                            tape.delta10sUsd > 0.25 -> EmeraldBuy
+                            tape.delta10sUsd < -0.25 -> CrimsonSell
+                            else -> InkPrimary
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricCell(
+                        label = "ARUS TICK",
+                        value = String.format(Locale.US, "%.1f/dtk", tape.ticksPerSec),
+                        valueColor = IceCyan,
+                        modifier = Modifier.weight(0.85f)
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Sensor publik Binance PAXGUSDT (gratis) · Reconnect: ${tape.reconnectCount}× · Tidak mengubah harga spot MT5.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = InkTertiary
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = snapshot.metaQualityNote,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = metaColor,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Heuristik",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = InkTertiary
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                LinearProgressIndicator(
+                    progress = { (snapshot.metaQualityPct.coerceIn(0, 100)) / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
+                    color = metaColor,
+                    trackColor = ElevatedGraphite
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = snapshot.adaptiveWeightsSummary,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                    color = InkSecondary
+                )
+            }
+        }
+
         // -1. Live H1 Shadow Monitor: Academic V3 (3) + Orthogonal V2 (7)
         item {
             val v3 = snapshot.academicV3Signals

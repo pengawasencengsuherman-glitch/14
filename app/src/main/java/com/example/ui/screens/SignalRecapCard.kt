@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,8 +19,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,15 +41,20 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.RecapPeriod
 import com.example.core.SignalRecapSummary
 import com.example.data.ai.AiInsightResult
+import com.example.data.ai.GeminiAnalystUiState
 import com.example.ui.components.MetricCell
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TerminalCard
+import com.example.ui.theme.AmberDim
+import com.example.ui.theme.AmberGate
 import com.example.ui.theme.BullionGold
+import com.example.ui.theme.CrimsonDim
 import com.example.ui.theme.CrimsonSell
 import com.example.ui.theme.ElevatedGraphite
 import com.example.ui.theme.EmeraldBuy
@@ -306,16 +315,21 @@ fun AiCompanionOptionalCard(
     insight: AiInsightResult?,
     onRequestReview: () -> Unit,
     onRequestMacro: () -> Unit,
-    onDismissInsight: () -> Unit
+    onDismissInsight: () -> Unit,
+    geminiState: GeminiAnalystUiState = GeminiAnalystUiState.Idle,
+    onRequestGeminiReview: () -> Unit = {},
+    onRequestGeminiMacro: () -> Unit = {},
+    onRequestGeminiExplain: () -> Unit = {},
+    onDismissGemini: () -> Unit = {}
 ) {
     TerminalCard(
         borderColor = EmeraldBuy.copy(alpha = 0.35f),
         modifier = Modifier.testTag("ai_companion_card")
     ) {
         SectionHeader(
-            title = "Evaluasi Disiplin Mandiri (Offline)",
-            badge = "100% OFFLINE",
-            badgeColor = EmeraldBuy
+            title = "Otak Analis: Gemini AI + Evaluasi Offline",
+            badge = "LIVE · GRATIS",
+            badgeColor = IceCyan
         )
         Spacer(modifier = Modifier.height(6.dp))
         Row(
@@ -334,12 +348,91 @@ fun AiCompanionOptionalCard(
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "Evaluasi nyata 100% offline dari Profit Factor, Playbook, streak loss, sesi aktif, dan agenda berita USD — tanpa layanan cloud.",
+                text = "Gemini hanya menjelaskan data live/jurnal — tidak pernah mengubah rumus Entry/SL/TP atau mengarang angka.",
                 style = MaterialTheme.typography.labelSmall,
                 color = InkPrimary
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Bolt,
+                contentDescription = null,
+                tint = IceCyan,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "Analis Gemini AI (Live · Tanpa API Key Manual)",
+                style = MaterialTheme.typography.labelMedium,
+                color = IceCyan,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        val isGeminiBusy = geminiState is GeminiAnalystUiState.Loading || geminiState is GeminiAnalystUiState.Streaming
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            OutlinedButton(
+                onClick = onRequestGeminiReview,
+                enabled = !isGeminiBusy,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                border = BorderStroke(1.dp, BullionGold.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("gemini_journal_button")
+            ) {
+                Text("Jurnal AI", color = BullionGold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+                onClick = onRequestGeminiMacro,
+                enabled = !isGeminiBusy,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                border = BorderStroke(1.dp, IceCyan.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("gemini_macro_button")
+            ) {
+                Text("Makro AI", color = IceCyan, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+                onClick = onRequestGeminiExplain,
+                enabled = !isGeminiBusy,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                border = BorderStroke(1.dp, EmeraldBuy.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("gemini_signal_button")
+            ) {
+                Text("Bedah", color = EmeraldBuy, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+
+        if (geminiState !is GeminiAnalystUiState.Idle) {
+            Spacer(modifier = Modifier.height(8.dp))
+            GeminiStreamingOutputBox(
+                state = geminiState,
+                onDismiss = onDismissGemini
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        HorizontalDivider(color = HairlineBorder)
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Evaluasi Disiplin Instan (100% Offline)",
+            style = MaterialTheme.typography.labelSmall,
+            color = InkTertiary
+        )
+        Spacer(modifier = Modifier.height(6.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -354,7 +447,7 @@ fun AiCompanionOptionalCard(
             ) {
                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = BullionGold, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(5.dp))
-                Text("Review Jurnal", color = BullionGold, maxLines = 1)
+                Text("Review Jurnal", color = BullionGold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             OutlinedButton(
                 onClick = onRequestMacro,
@@ -364,7 +457,7 @@ fun AiCompanionOptionalCard(
                     .heightIn(min = 48.dp)
                     .testTag("ai_macro_button")
             ) {
-                Text("Risiko USD", color = IceCyan, maxLines = 1)
+                Text("Risiko USD", color = IceCyan, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
 
@@ -424,3 +517,135 @@ fun AiCompanionOptionalCard(
         }
     }
 }
+
+@Composable
+private fun GeminiStreamingOutputBox(
+    state: GeminiAnalystUiState,
+    onDismiss: () -> Unit
+) {
+    val borderColor = when (state) {
+        is GeminiAnalystUiState.Error -> CrimsonSell.copy(alpha = 0.55f)
+        is GeminiAnalystUiState.Success -> IceCyan.copy(alpha = 0.55f)
+        else -> AmberGate.copy(alpha = 0.5f)
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("gemini_output_box"),
+        shape = RoundedCornerShape(10.dp),
+        color = ElevatedGraphite,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                when (state) {
+                    is GeminiAnalystUiState.Loading -> StatusPill(
+                        text = "MENYUSUN...",
+                        color = AmberGate,
+                        bgColor = AmberDim
+                    )
+                    is GeminiAnalystUiState.Streaming -> StatusPill(
+                        text = state.modelLabel.uppercase(Locale.US),
+                        color = IceCyan,
+                        bgColor = GoldContainer
+                    )
+                    is GeminiAnalystUiState.Success -> StatusPill(
+                        text = state.modelLabel.uppercase(Locale.US),
+                        color = EmeraldBuy,
+                        bgColor = EmeraldDim
+                    )
+                    is GeminiAnalystUiState.Error -> StatusPill(
+                        text = "GAGAL AI",
+                        color = CrimsonSell,
+                        bgColor = CrimsonDim
+                    )
+                    is GeminiAnalystUiState.Idle -> Unit
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("gemini_dismiss_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Tutup analisis Gemini",
+                        tint = InkSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            when (state) {
+                is GeminiAnalystUiState.Loading -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = IceCyan,
+                            strokeWidth = 2.dp
+                        )
+                        Text(
+                            text = "Menghubungi Gemini AI untuk ${state.topic}...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkSecondary
+                        )
+                    }
+                }
+                is GeminiAnalystUiState.Streaming -> {
+                    Text(
+                        text = state.topic,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = InkPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = state.text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkPrimary
+                    )
+                }
+                is GeminiAnalystUiState.Success -> {
+                    Text(
+                        text = state.topic,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = InkPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = state.text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkSecondary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Data: ${state.stamp}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                        color = IceCyan
+                    )
+                }
+                is GeminiAnalystUiState.Error -> {
+                    Text(
+                        text = state.topic,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = CrimsonSell,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkSecondary
+                    )
+                }
+                is GeminiAnalystUiState.Idle -> Unit
+            }
+        }
+    }
+}
+

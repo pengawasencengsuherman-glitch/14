@@ -29,6 +29,7 @@ import com.example.core.EnginePerfStat
 import com.example.core.EngineSnapshot
 import com.example.core.EntropyKalmanEngine
 import com.example.core.EntropyKalmanSignal
+import com.example.core.FastTapeSnapshot
 import com.example.core.IndicatorSnapshot
 import com.example.core.Indicators
 import com.example.core.LiveQuote
@@ -190,6 +191,8 @@ class ZuhriRepository(
     private var shadowLosses = 0
     private var shadowNetR = 0.0
     private var adaptiveStats: Map<String, EnginePerfStat> = AdaptiveWeightTracker.emptyMap()
+    private var regimeAdaptiveStats: Map<String, EnginePerfStat> = emptyMap()
+    private val fastTapeStream = PaxgWebSocketStream()
     private val beProtectedKeys = mutableSetOf<String>()
     private var lastAutoResolveCheckMs = 0L
 
@@ -221,6 +224,8 @@ class ZuhriRepository(
                 if (loadedWeights.isNotEmpty()) {
                     adaptiveStats = loadedWeights
                 }
+                val regimeWeightsJson = runCatching { settingsStore.loadAdaptiveRegimeStatsJson() }.getOrNull()
+                regimeAdaptiveStats = AdaptiveWeightTracker.deserializeRegimeStats(regimeWeightsJson)
                 val loadedBe = runCatching { settingsStore.loadBeProtectedKeys() }.getOrDefault(emptySet())
                 beProtectedKeys.clear()
                 beProtectedKeys.addAll(loadedBe)
@@ -273,20 +278,18 @@ class ZuhriRepository(
     fun startEngineLoop() = synchronized(loopLock) {
         if (engineJob?.isActive == true && slowSyncJob?.isActive == true) return@synchronized
         stopEngineLoopLocked()
+        fastTapeStream.start()
 
         engineJob = scope.launch {
             initJob.join()
-            logAudit("INFO", "Engine 24/5 Aktif", "Loop harga live terpisah dari sync OHLCV/Makro (anti-lag).")
+            logAudit("INFO", "Engine 24/5 Aktif", "Loop harga live + radar WebSocket PAXG + sync OHLCV/Makro terpisah.")
             refreshAllNow()
 
             while (isActive) {
                 val now = System.currentTimeMillis()
                 val session = MarketSessionClock.currentSession(now)
-                val pollMs = if (session == MarketSession.WEEKEND_STANDBY) {
-                    30_000L
-                } else {
-                    (currentConfig.pollingIntervalSec.coerceIn(2, 30)) * 1000L
-                }
+                val basePollMs = (currentConfig.pollingIntervalSec.coerceIn(2, 30)) * 1000L
+                val pollMs = computeAdaptivePollMs(session, basePollMs, now)
 
                 try {
                     if (now - lastHeartbeatRecordMs >= 60_000L) {
@@ -344,10 +347,12 @@ class ZuhriRepository(
         engineJob = null
         slowSyncJob?.cancel()
         slowSyncJob = null
+        fastTapeStream.stop()
     }
 
     fun onNetworkReconnected() {
         marketClient.resetBackoff()
+        fastTapeStream.reconnectNow()
         scope.launch {
             refreshAllNow()
         }
@@ -1086,7 +1091,11 @@ class ZuhriRepository(
                 lastEngineEvalBasisOffset = calM15.offsetUsd
             }
 
-            val adaptiveMultipliers = AdaptiveWeightTracker.multipliers(adaptiveStats)
+            val adaptiveMultipliers = AdaptiveWeightTracker.regimeMultipliers(
+                globalStats = adaptiveStats,
+                regimeStats = regimeAdaptiveStats,
+                activeRegime = activeRegime
+            )
             val confluence = DualEngineConfluence.compare(
                 mainSignal = activeSig,
                 mainHtfBias = indicators.htfBias,
@@ -1244,6 +1253,7 @@ class ZuhriRepository(
                                 shadowLosses++
                             }
                             adaptiveStats = AdaptiveWeightTracker.recordOutcome(adaptiveStats, openShadow.engines, step.realizedR)
+                            regimeAdaptiveStats = AdaptiveWeightTracker.recordRegimeOutcome(regimeAdaptiveStats, openShadow.engines, activeRegime, step.realizedR)
                             statsDirty = true
                             runtimeDirty = true
                             val label = if (step.wasBe) {
@@ -1257,14 +1267,16 @@ class ZuhriRepository(
                             shadowWins++
                             shadowNetR += step.realizedR
                             adaptiveStats = AdaptiveWeightTracker.recordOutcome(adaptiveStats, openShadow.engines, step.realizedR)
+                            regimeAdaptiveStats = AdaptiveWeightTracker.recordRegimeOutcome(regimeAdaptiveStats, openShadow.engines, activeRegime, step.realizedR)
                             statsDirty = true
                             runtimeDirty = true
-                            logAudit("SIGNAL", "Shadow TP1 (${String.format(Locale.US, "%+.2f", step.realizedR)}R net)", "Total: ${shadowWins}W/${shadowLosses}L (${String.format(Locale.US, "%+.2f", shadowNetR)}R)")
+                            logAudit("SIGNAL", "Shadow TP1 (${String.format(Locale.US, "%+.2fR", step.realizedR)} net)", "Total: ${shadowWins}W/${shadowLosses}L (${String.format(Locale.US, "%+.2f", shadowNetR)}R)")
                         }
                         is ShadowStepResult.TimeStop -> {
                             shadowNetR += step.realizedR
                             if (step.realizedR > 0.0) shadowWins++ else if (step.realizedR < 0.0) shadowLosses++
                             adaptiveStats = AdaptiveWeightTracker.recordOutcome(adaptiveStats, openShadow.engines, step.realizedR)
+                            regimeAdaptiveStats = AdaptiveWeightTracker.recordRegimeOutcome(regimeAdaptiveStats, openShadow.engines, activeRegime, step.realizedR)
                             statsDirty = true
                             runtimeDirty = true
                             logAudit("INFO", String.format(Locale.US, "Shadow TIME-STOP (%+.2fR net)", step.realizedR), "Total: ${shadowWins}W/${shadowLosses}L (${String.format(Locale.US, "%+.2f", shadowNetR)}R)")
@@ -1284,6 +1296,7 @@ class ZuhriRepository(
                     runCatching {
                         settingsStore.saveShadowStats(shadowWins, shadowLosses, shadowNetR)
                         settingsStore.saveAdaptiveWeightsJson(AdaptiveWeightTracker.serialize(adaptiveStats))
+                        settingsStore.saveAdaptiveRegimeStatsJson(AdaptiveWeightTracker.serializeRegimeStats(regimeAdaptiveStats))
                     }
                 }
             }
@@ -1311,7 +1324,9 @@ class ZuhriRepository(
                     String.format(Locale.US, "%dW/%dL (%.0f%% · %+.2fR)%s", shadowWins, shadowLosses, wr, shadowNetR, activeTag)
                 }
             }
-            val adaptiveWeightsSummary = AdaptiveWeightTracker.formatSummary(adaptiveStats)
+            val fastTape = fastTapeStream.snapshot(nowMs)
+            val (metaPct, metaNote) = computeMetaQuality(confluence.direction ?: activeSig?.direction, confluence.agreementCount, activeRegime, stress.tier, fastTape)
+            val adaptiveWeightsSummary = AdaptiveWeightTracker.formatBrainSummary(adaptiveStats, regimeAdaptiveStats, activeRegime)
 
             val updatedPre = curr.copy(
                 macro = freshMacro,
@@ -1342,6 +1357,9 @@ class ZuhriRepository(
                 keyLevels = computedKeyLevels,
                 shadowSummary = shadowSummary,
                 adaptiveWeightsSummary = adaptiveWeightsSummary,
+                fastTape = fastTape,
+                metaQualityPct = metaPct,
+                metaQualityNote = metaNote,
                 confluence = confluence,
                 basisOffsetUsd = calM15.offsetUsd,
                 basisAnomalySkipped = calM15.wasSkippedAnomaly,
@@ -1578,10 +1596,12 @@ class ZuhriRepository(
             lastConfluenceAlertAtMs = 0L
             lastConfluenceAlertDir = null
             adaptiveStats = AdaptiveWeightTracker.emptyMap()
+            regimeAdaptiveStats = emptyMap()
             beProtectedKeys.clear()
             runCatching {
                 settingsStore.saveShadowStats(0, 0, 0.0)
                 settingsStore.saveAdaptiveWeightsJson(AdaptiveWeightTracker.serialize(adaptiveStats))
+                settingsStore.saveAdaptiveRegimeStatsJson(AdaptiveWeightTracker.serializeRegimeStats(regimeAdaptiveStats))
                 settingsStore.saveBeProtectedKeys(emptySet())
             }
             persistRuntimeStateLocked()
@@ -1888,4 +1908,29 @@ class ZuhriRepository(
         }
         return ResearchShadowResult(v2, v3, label, auditDetail, notifyTitle, notifyBody)
     }
+
+    private fun computeAdaptivePollMs(session: MarketSession, basePollMs: Long, nowMs: Long): Long {
+        if (session == MarketSession.WEEKEND_STANDBY) return 30_000L
+        val fastTape = fastTapeStream.snapshot(nowMs)
+        return when {
+            fastTape.isBurstActive && session.isTradable -> max(2_000L, basePollMs - 1_000L)
+            session == MarketSession.INTER_SESSION && _snapshot.value.stress.tier == StressTier.NORMAL ->
+                (basePollMs + 2_000L).coerceAtMost(10_000L)
+            else -> basePollMs
+        }
+    }
+
+    private fun computeMetaQuality(
+        direction: SignalDirection?,
+        votesAligned: Int,
+        activeRegime: MarketRegime,
+        stressTier: StressTier,
+        fastTape: FastTapeSnapshot
+    ): Pair<Int, String> = AdaptiveWeightTracker.metaSetupQuality(
+        direction = direction,
+        votesAligned = votesAligned,
+        activeRegime = activeRegime,
+        stressTier = stressTier,
+        fastTape = fastTape
+    )
 }

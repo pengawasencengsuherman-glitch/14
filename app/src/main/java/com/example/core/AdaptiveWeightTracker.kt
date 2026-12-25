@@ -147,4 +147,157 @@ object AdaptiveWeightTracker {
             null
         }
     }
+
+    /** Records an outcome inside both global engine stats and `(engineId, regime)` contextual bucket. */
+    fun recordRegimeOutcome(
+        current: Map<String, EnginePerfStat>,
+        participatingEngines: Set<String>,
+        regime: MarketRegime,
+        realizedR: Double
+    ): Map<String, EnginePerfStat> {
+        if (!realizedR.isFinite()) return current
+        val next = current.toMutableMap()
+        ENGINE_IDS.forEach { id ->
+            if (id in participatingEngines) {
+                val key = "${id}_${regime.name}"
+                val old = next[key] ?: EnginePerfStat()
+                next[key] = when {
+                    realizedR > 0.05 -> old.copy(wins = old.wins + 1, netR = old.netR + realizedR)
+                    realizedR < -0.05 -> old.copy(losses = old.losses + 1, netR = old.netR + realizedR)
+                    else -> old.copy(breakevens = old.breakevens + 1)
+                }
+            }
+        }
+        return next
+    }
+
+    /**
+     * Combines global Bayesian multiplier [0.55..1.45] with regime-conditional tilt (max +-15% once >=3
+     * decisive regime-matched shadow trades exist), strictly bounded to [0.50..1.55].
+     */
+    fun regimeMultipliers(
+        globalStats: Map<String, EnginePerfStat>,
+        regimeStats: Map<String, EnginePerfStat>,
+        activeRegime: MarketRegime
+    ): Map<String, Double> = ENGINE_IDS.associateWith { id ->
+        val base = (globalStats[id] ?: EnginePerfStat()).weightMultiplier()
+        val regStat = regimeStats["${id}_${activeRegime.name}"] ?: return@associateWith base
+        if (regStat.totalDecisive < 3) return@associateWith base
+        val prior = 12.0
+        val regWr = (regStat.wins.toDouble() + prior * 0.45) / (regStat.totalDecisive + prior)
+        val regTilt = ((regWr - 0.45) * 0.85).coerceIn(-0.15, 0.15)
+        (base * (1.0 + regTilt)).coerceIn(0.50, 1.55)
+    }
+
+    /**
+     * Lightweight causal logistic meta-labeling heuristic [5..95%] estimating setup alignment quality
+     * from consensus breadth, stress tier, regime clarity, and sub-second PAXG momentum alignment.
+     * Displayed explicitly as a heuristic setup score (never as a guaranteed win rate).
+     */
+    fun metaSetupQuality(
+        direction: SignalDirection?,
+        votesAligned: Int,
+        activeRegime: MarketRegime,
+        stressTier: StressTier,
+        fastTape: FastTapeSnapshot
+    ): Pair<Int, String> {
+        if (direction == null || votesAligned <= 0) {
+            return 0 to "Meta-Skor: menunggu sinyal searah"
+        }
+        var logit = -0.35
+        // Consensus breadth
+        logit += (votesAligned.coerceAtMost(8) - 1) * 0.24
+        // Regime clarity
+        logit += when (activeRegime) {
+            MarketRegime.TRENDING -> 0.28
+            MarketRegime.RANGING -> 0.15
+            MarketRegime.EARLY_EXPANSION -> 0.08
+            MarketRegime.TRANSITION -> -0.10
+            MarketRegime.CHOPPY -> -0.45
+        }
+        // Stress penalty
+        logit += when (stressTier) {
+            StressTier.NORMAL -> 0.20
+            StressTier.MODERATE -> 0.00
+            StressTier.DEFENSIVE -> -0.50
+            StressTier.FRACTURE -> -1.10
+        }
+        // Fast tape momentum alignment
+        var tapeNote = ""
+        if (fastTape.isConnected) {
+            val alignedBuy = direction == SignalDirection.BUY && fastTape.delta10sUsd >= 0.40
+            val alignedSell = direction == SignalDirection.SELL && fastTape.delta10sUsd <= -0.40
+            val opposedBuy = direction == SignalDirection.BUY && fastTape.delta10sUsd <= -1.00
+            val opposedSell = direction == SignalDirection.SELL && fastTape.delta10sUsd >= 1.00
+            when {
+                alignedBuy || alignedSell -> {
+                    logit += 0.22
+                    tapeNote = " · Tape searah"
+                }
+                opposedBuy || opposedSell -> {
+                    logit -= 0.30
+                    tapeNote = " · Tape melawan"
+                }
+            }
+        }
+        val pct = ((1.0 / (1.0 + exp(-logit))) * 100.0).toInt().coerceIn(5, 95)
+        val tier = when {
+            pct >= 68 -> "KUAT"
+            pct >= 52 -> "LAYAK"
+            pct >= 38 -> "TIPIS"
+            else -> "LEMAH"
+        }
+        return pct to "Meta-Skor $pct% ($tier · ${activeRegime.shortLabel}$tapeNote)"
+    }
+
+    fun formatBrainSummary(
+        globalStats: Map<String, EnginePerfStat>,
+        regimeStats: Map<String, EnginePerfStat>,
+        activeRegime: MarketRegime
+    ): String {
+        val base = formatSummary(globalStats)
+        val regCount = ENGINE_IDS.sumOf { id -> regimeStats["${id}_${activeRegime.name}"]?.totalDecisive ?: 0 }
+        return if (regCount >= 3) {
+            "$base · Rezim ${activeRegime.shortLabel} ($regCount data)"
+        } else {
+            base
+        }
+    }
+
+    fun serializeRegimeStats(stats: Map<String, EnginePerfStat>): String {
+        val root = JSONObject()
+        stats.forEach { (key, s) ->
+            if (s.totalAll > 0) {
+                root.put(
+                    key,
+                    JSONObject()
+                        .put("w", s.wins)
+                        .put("l", s.losses)
+                        .put("b", s.breakevens)
+                        .put("r", if (s.netR.isFinite()) s.netR else 0.0)
+                )
+            }
+        }
+        return root.toString()
+    }
+
+    fun deserializeRegimeStats(raw: String?): Map<String, EnginePerfStat> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val out = LinkedHashMap<String, EnginePerfStat>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val obj = root.optJSONObject(key) ?: continue
+                out[key] = EnginePerfStat(
+                    wins = obj.optInt("w", 0).coerceAtLeast(0),
+                    losses = obj.optInt("l", 0).coerceAtLeast(0),
+                    breakevens = obj.optInt("b", 0).coerceAtLeast(0),
+                    netR = obj.optDouble("r", 0.0).let { if (it.isFinite()) it else 0.0 }
+                )
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
 }

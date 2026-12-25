@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.ai.configureAppCheck
 import com.example.ui.NavTab
 import com.example.ui.ZuhriViewModel
 import com.example.ui.screens.BlueprintSheet
@@ -95,6 +96,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Must run before Compose UI, ViewModel creation, or any Firebase AI Logic call.
+        configureAppCheck(this, intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -139,6 +142,7 @@ private fun ZuhriTerminalRoot(viewModel: ZuhriViewModel) {
     val isRunningBacktest by viewModel.isRunningBacktest.collectAsStateWithLifecycle()
     val resonance by viewModel.resonanceMismatch.collectAsStateWithLifecycle()
     val aiInsight by viewModel.aiInsight.collectAsStateWithLifecycle()
+    val geminiState by viewModel.geminiState.collectAsStateWithLifecycle()
     val hypothesisHistory by viewModel.hypothesisHistory.collectAsStateWithLifecycle()
     val backtestPreset by viewModel.backtestPreset.collectAsStateWithLifecycle()
     val backtestUseAtrTrail by viewModel.backtestUseAtrTrail.collectAsStateWithLifecycle()
@@ -246,6 +250,7 @@ private fun ZuhriTerminalRoot(viewModel: ZuhriViewModel) {
                             isRunningBacktest = isRunningBacktest,
                             resonance = resonance,
                             aiInsight = aiInsight,
+                            geminiState = geminiState,
                             hypothesisHistory = hypothesisHistory,
                             viewModel = viewModel
                         )
@@ -326,6 +331,7 @@ private fun ZuhriTerminalRoot(viewModel: ZuhriViewModel) {
                         isRunningBacktest = isRunningBacktest,
                         resonance = resonance,
                         aiInsight = aiInsight,
+                        geminiState = geminiState,
                         hypothesisHistory = hypothesisHistory,
                         viewModel = viewModel
                     )
@@ -364,7 +370,7 @@ private fun TerminalTopBar(
             Spacer(modifier = Modifier.width(8.dp))
             Column {
                 Text(
-                    text = "Zuhri XAU V3",
+                    text = "GoldNote XAU",
                     style = MaterialTheme.typography.titleMedium,
                     color = InkPrimary,
                     fontWeight = FontWeight.Bold
@@ -430,6 +436,7 @@ private fun TabContentArea(
     isRunningBacktest: Boolean,
     resonance: com.example.core.ResonanceMismatchResult,
     aiInsight: com.example.data.ai.AiInsightResult?,
+    geminiState: com.example.data.ai.GeminiAnalystUiState,
     hypothesisHistory: List<com.example.core.BacktestHypothesisRecord>,
     viewModel: ZuhriViewModel
 ) {
@@ -453,7 +460,12 @@ private fun TabContentArea(
             onRequestAiReview = viewModel::requestAiJournalReview,
             onRequestAiMacro = viewModel::requestAiMacroSummary,
             onDismissAiInsight = viewModel::dismissAiInsight,
-            brokerPriceOffsetUsd = config.brokerPriceOffsetUsd
+            brokerPriceOffsetUsd = config.brokerPriceOffsetUsd,
+            geminiState = geminiState,
+            onRequestGeminiReview = viewModel::requestGeminiJournalReview,
+            onRequestGeminiMacro = viewModel::requestGeminiMacroBrief,
+            onRequestGeminiExplain = viewModel::requestGeminiSignalExplain,
+            onDismissGemini = viewModel::dismissGeminiState
         )
         NavTab.ENGINE -> EngineScreen(snapshot = snapshot)
         NavTab.CALC -> CalculatorScreen(

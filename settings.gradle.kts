@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Zuhri XAU V3"
+rootProject.name = "GoldNote XAU"
 
 include(":app")

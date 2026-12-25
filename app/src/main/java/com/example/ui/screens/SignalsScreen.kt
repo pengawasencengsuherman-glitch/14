@@ -89,7 +89,12 @@ fun SignalsScreen(
     onRequestAiReview: (com.example.core.SignalRecapSummary) -> Unit,
     onRequestAiMacro: () -> Unit,
     onDismissAiInsight: () -> Unit,
-    brokerPriceOffsetUsd: Double = 0.0
+    brokerPriceOffsetUsd: Double = 0.0,
+    geminiState: com.example.data.ai.GeminiAnalystUiState = com.example.data.ai.GeminiAnalystUiState.Idle,
+    onRequestGeminiReview: (com.example.core.SignalRecapSummary) -> Unit = {},
+    onRequestGeminiMacro: () -> Unit = {},
+    onRequestGeminiExplain: () -> Unit = {},
+    onDismissGemini: () -> Unit = {}
 ) {
     var filter by remember { mutableStateOf("SEMUA") }
     var recapPeriod by remember { mutableStateOf(RecapPeriod.DAYS_30) }
@@ -137,7 +142,12 @@ fun SignalsScreen(
                 insight = aiInsight,
                 onRequestReview = { onRequestAiReview(recap) },
                 onRequestMacro = onRequestAiMacro,
-                onDismissInsight = onDismissAiInsight
+                onDismissInsight = onDismissAiInsight,
+                geminiState = geminiState,
+                onRequestGeminiReview = { onRequestGeminiReview(recap) },
+                onRequestGeminiMacro = onRequestGeminiMacro,
+                onRequestGeminiExplain = onRequestGeminiExplain,
+                onDismissGemini = onDismissGemini
             )
         }
 
@@ -350,7 +360,7 @@ private fun SignalHistoryRow(
         OutlinedButton(
             onClick = {
                 val cm = copyContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("Zuhri XAU Signal", SignalCopyFormatter.formatSignal(signal, brokerPriceOffsetUsd)))
+                cm?.setPrimaryClip(ClipData.newPlainText("GoldNote XAU Signal", SignalCopyFormatter.formatSignal(signal, brokerPriceOffsetUsd)))
                 copied = true
             },
             border = BorderStroke(1.dp, (if (copied) EmeraldBuy else BullionGold).copy(alpha = 0.55f)),

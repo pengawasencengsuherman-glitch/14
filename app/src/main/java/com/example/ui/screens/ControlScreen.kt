@@ -771,20 +771,20 @@ fun ControlScreen(
                             onExportBackupJson { json ->
                                 pendingExportJson = json
                                 val launched = runCatching {
-                                    saveBackupLauncher.launch("zuhri-xau-v42-backup.json")
+                                    saveBackupLauncher.launch("goldnote-xau-backup.json")
                                 }.isSuccess
                                 if (!launched) {
                                     pendingExportJson = null
                                     ioScope.launch {
                                         val shared = withContext(Dispatchers.IO) {
-                                            writeTempExportFile(exportContext, "zuhri-xau-v42-backup.json", json)
+                                            writeTempExportFile(exportContext, "goldnote-xau-backup.json", json)
                                         }
                                         shared.onSuccess { file ->
                                             shareExportViaFileProvider(
                                                 context = exportContext,
                                                 file = file,
                                                 mimeType = "application/json",
-                                                subject = "Zuhri XAU V4.2 - Backup JSON",
+                                                subject = "GoldNote XAU - Backup JSON",
                                                 chooserTitle = "Simpan / Bagikan Backup JSON"
                                             ).onSuccess {
                                                 backupFeedback = "Backup JSON siap dibagikan melalui file aman." to true
@@ -834,15 +834,15 @@ fun ControlScreen(
                             ioScope.launch {
                                 val csv = withContext(Dispatchers.Default) { buildCsvExport(allSignals, auditLogs) }
                                 val shared = withContext(Dispatchers.IO) {
-                                    writeTempExportFile(exportContext, "zuhri-xau-v42-export.csv", csv)
+                                    writeTempExportFile(exportContext, "goldnote-xau-export.csv", csv)
                                 }
                                 shared.onSuccess { file ->
                                     shareExportViaFileProvider(
                                         context = exportContext,
                                         file = file,
                                         mimeType = "text/csv",
-                                        subject = "Zuhri XAU V4.2 - Export Sinyal & Audit Log",
-                                        chooserTitle = "Ekspor CSV Zuhri XAU V4.2"
+                                        subject = "GoldNote XAU - Export Sinyal & Audit Log",
+                                        chooserTitle = "Ekspor CSV GoldNote XAU"
                                     ).onSuccess {
                                         backupFeedback = "File CSV siap dibagikan melalui FileProvider." to true
                                     }.onFailure {

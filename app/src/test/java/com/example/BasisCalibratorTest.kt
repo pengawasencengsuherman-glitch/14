@@ -78,6 +78,11 @@ class BasisCalibratorTest {
         // Bar 96% elapsed -> kept
         val nearClose = BasisCalibrator.closedBarsOnly(candles, barMs, barMs * 2 + (barMs * 96L / 100L))
         assertEquals(3, nearClose.size)
+
+        // Bar timestamp in the future (clock skew) -> dropped
+        val futureBar = BasisCalibrator.closedBarsOnly(candles, barMs, barMs * 2 - 30_000L)
+        assertEquals(2, futureBar.size)
+        assertEquals(barMs, futureBar.last().timestampMs)
     }
 
     @Test

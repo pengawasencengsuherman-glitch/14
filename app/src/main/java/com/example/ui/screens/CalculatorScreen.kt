@@ -768,7 +768,7 @@ fun CalculatorScreen(
                                             context = context,
                                             file = file,
                                             mimeType = "text/csv",
-                                            subject = "Zuhri XAU V3 — Backtest trades.csv",
+                                            subject = "GoldNote XAU — Backtest trades.csv",
                                             chooserTitle = "Bagikan trades.csv"
                                         ).onSuccess {
                                             backtestExportMsg = "trades.csv (${backtestReport.trades.size} baris) siap dibagikan." to true
@@ -803,7 +803,7 @@ fun CalculatorScreen(
                                             context = context,
                                             file = file,
                                             mimeType = "application/json",
-                                            subject = "Zuhri XAU V3 — Backtest metrics.json",
+                                            subject = "GoldNote XAU — Backtest metrics.json",
                                             chooserTitle = "Bagikan metrics.json"
                                         ).onSuccess {
                                             backtestExportMsg = "metrics.json siap dibagikan." to true

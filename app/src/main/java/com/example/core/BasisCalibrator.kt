@@ -101,7 +101,7 @@ object BasisCalibrator {
         if (candles.size < 3) return candles
         val last = candles.last()
         val elapsedSinceOpen = nowMs - last.timestampMs
-        return if (elapsedSinceOpen in 0L until (barDurationMs * 95L / 100L)) {
+        return if (elapsedSinceOpen < (barDurationMs * 95L / 100L)) {
             candles.dropLast(1)
         } else {
             candles

@@ -78,11 +78,14 @@ jobs:
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
           test -f "${APK_PATH}"
           sha256sum "${APK_PATH}" > release-sha256.txt
+          sha256sum -c release-sha256.txt
           cat release-sha256.txt
 
           BUILD_TOOLS_DIR="$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)"
           "${BUILD_TOOLS_DIR}/apksigner" verify --verbose --print-certs "${APK_PATH}" > apksigner-report.txt
+          test -s apksigner-report.txt
           cat apksigner-report.txt
+          ls -la app/build/outputs/mapping/release/mapping.*
 
       - name: Cleanup ephemeral keystore
         if: always()
@@ -93,11 +96,11 @@ jobs:
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: zuhri-xau-personal-release
+          name: goldnote-xau-personal-release
           if-no-files-found: error
           retention-days: 30
           path: |
             app/build/outputs/apk/release/app-release.apk
-            app/build/outputs/mapping/release/mapping.txt
+            app/build/outputs/mapping/release/mapping.*
             release-sha256.txt
             apksigner-report.txt

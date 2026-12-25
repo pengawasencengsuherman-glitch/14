@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Zuhri XAU V3</string>
+    <string name="app_name">GoldNote XAU</string>
     <string name="channel_status_name">Monitor 24/5 XAUUSD</string>
     <string name="channel_status_desc">Menampilkan harga live XAUUSD, status state machine, dan rezim pasar selama layanan latar belakang aktif.</string>
     <string name="channel_signal_name">Sinyal Trading ZF-Core V3</string>

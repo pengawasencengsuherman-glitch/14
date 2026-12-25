@@ -326,6 +326,20 @@ data class AuditLogItem(
 )
 
 @Immutable
+data class FastTapeSnapshot(
+    val isConnected: Boolean = false,
+    val lastMid: Double? = null,
+    val spreadUsd: Double = 0.0,
+    val delta10sUsd: Double = 0.0,
+    val ticksPerSec: Double = 0.0,
+    val lastEventMs: Long = 0L,
+    val burstLabel: String = "STANDBY",
+    val isBurstActive: Boolean = false,
+    val reconnectCount: Int = 0,
+    val lastError: String? = null
+)
+
+@Immutable
 data class EngineSnapshot(
     val quote: LiveQuote? = null,
     val prevMidPrice: Double? = null,
@@ -378,5 +392,8 @@ data class EngineSnapshot(
     val stableBarsSinceCooldown: Int = 0,
     val lastUpdatedMs: Long = 0L,
     val isSyncing: Boolean = false,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val fastTape: FastTapeSnapshot = FastTapeSnapshot(),
+    val metaQualityPct: Int = 0,
+    val metaQualityNote: String = "Meta-Skor: menunggu sinyal searah"
 )

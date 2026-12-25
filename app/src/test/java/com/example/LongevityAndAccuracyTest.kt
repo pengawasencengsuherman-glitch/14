@@ -19,7 +19,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.math.sin
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], application = android.app.Application::class)
 class LongevityAndAccuracyTest {
 
     private fun makeTrendingH1Series(count: Int = 600): List<Candle> {

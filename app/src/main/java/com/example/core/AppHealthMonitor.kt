@@ -4,6 +4,8 @@ import androidx.compose.runtime.Immutable
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -42,6 +44,10 @@ object AppHealthMonitor {
 
     @Volatile
     private var lastCrashSummary: String = ""
+
+    private val persistExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "goldnote-health-io").apply { isDaemon = true }
+    }
 
     fun init(dir: File) {
         storageDir = dir
@@ -98,7 +104,7 @@ object AppHealthMonitor {
         storageDir?.let { dir ->
             atomicWriteText(File(dir, CRASH_LOG_FILE), body)
         }
-        persistStateAsyncSafe()
+        persistStateSync(storageDir)
     }
 
     fun clearCrashLog() {
@@ -146,6 +152,7 @@ object AppHealthMonitor {
     }
 
     internal fun resetForTest() {
+        runCatching { persistExecutor.submit {}.get(2, TimeUnit.SECONDS) }
         storageDir = null
         crashHandlerInstalled.set(false)
         lastHeartbeatMs.set(0L)
@@ -196,15 +203,26 @@ object AppHealthMonitor {
 
     private fun persistStateAsyncSafe() {
         val dir = storageDir ?: return
-        val content = buildString {
-            append("hb=").append(lastHeartbeatMs.get()).append('\n')
-            append("restarts=").append(autoRestartCount.get()).append('\n')
-            append("crashTs=").append(lastCrashTimestampMs.get()).append('\n')
-            append("svcEnabled=").append(serviceEnabledMirror.get()).append('\n')
-            append("maintTs=").append(lastMaintenanceMs.get()).append('\n')
-            append("pruned=").append(prunedExportsCount.get()).append('\n')
+        val content = buildStatePayload()
+        runCatching {
+            persistExecutor.execute {
+                atomicWriteText(File(dir, STATE_FILE), content)
+            }
         }
-        atomicWriteText(File(dir, STATE_FILE), content)
+    }
+
+    private fun persistStateSync(dir: File?) {
+        if (dir == null) return
+        atomicWriteText(File(dir, STATE_FILE), buildStatePayload())
+    }
+
+    private fun buildStatePayload(): String = buildString {
+        append("hb=").append(lastHeartbeatMs.get()).append('\n')
+        append("restarts=").append(autoRestartCount.get()).append('\n')
+        append("crashTs=").append(lastCrashTimestampMs.get()).append('\n')
+        append("svcEnabled=").append(serviceEnabledMirror.get()).append('\n')
+        append("maintTs=").append(lastMaintenanceMs.get()).append('\n')
+        append("pruned=").append(prunedExportsCount.get()).append('\n')
     }
 
     private fun atomicWriteText(target: File, text: String) {

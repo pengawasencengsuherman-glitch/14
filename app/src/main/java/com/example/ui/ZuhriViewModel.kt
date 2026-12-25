@@ -28,9 +28,12 @@ import com.example.core.TradingSignal
 import com.example.core.ZfCoreEngine
 import com.example.data.ai.AiCompanionRepository
 import com.example.data.ai.AiInsightResult
+import com.example.data.ai.GeminiAiAnalyst
+import com.example.data.ai.GeminiAnalystUiState
 import com.example.data.ai.OfflineDisciplineEvaluator
 import com.example.service.ZuhriSignalService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -54,6 +57,8 @@ class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ZuhriApp
     private val repo = app.repository
     private val aiRepository: AiCompanionRepository = OfflineDisciplineEvaluator()
+    private val geminiAnalyst = GeminiAiAnalyst()
+    private var geminiJob: Job? = null
 
     val snapshot: StateFlow<EngineSnapshot> = repo.snapshot
     val config: StateFlow<EngineConfig> = repo.configFlow.stateIn(
@@ -104,6 +109,9 @@ class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _aiInsight = MutableStateFlow<AiInsightResult?>(null)
     val aiInsight: StateFlow<AiInsightResult?> = _aiInsight.asStateFlow()
+
+    private val _geminiState = MutableStateFlow<GeminiAnalystUiState>(GeminiAnalystUiState.Idle)
+    val geminiState: StateFlow<GeminiAnalystUiState> = _geminiState.asStateFlow()
 
     private val _hypothesisHistory = MutableStateFlow<List<BacktestHypothesisRecord>>(emptyList())
     val hypothesisHistory: StateFlow<List<BacktestHypothesisRecord>> = _hypothesisHistory.asStateFlow()
@@ -265,6 +273,38 @@ class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissAiInsight() {
         _aiInsight.value = null
+    }
+
+    fun requestGeminiJournalReview(recap: SignalRecapSummary) {
+        val stamp = "Jurnal ${recap.period.label} · ${recap.closedCount} trade tertutup"
+        launchGeminiStream("Review Jurnal AI", geminiAnalyst.buildJournalPrompt(recap), stamp)
+    }
+
+    fun requestGeminiMacroBrief() {
+        val snap = snapshot.value
+        val stamp = "Makro · ${snap.session.label} · ${snap.regime.shortLabel}"
+        launchGeminiStream("Ringkasan Makro USD", geminiAnalyst.buildMacroPrompt(snap), stamp)
+    }
+
+    fun requestGeminiSignalExplain() {
+        val snap = snapshot.value
+        val stamp = "Sinyal · ${snap.gate.status} · Meta ${snap.metaQualityPct}%"
+        launchGeminiStream("Bedah Sinyal Live", geminiAnalyst.buildSignalExplanationPrompt(snap), stamp)
+    }
+
+    fun dismissGeminiState() {
+        geminiJob?.cancel()
+        geminiJob = null
+        _geminiState.value = GeminiAnalystUiState.Idle
+    }
+
+    private fun launchGeminiStream(topic: String, prompt: String, stamp: String) {
+        geminiJob?.cancel()
+        geminiJob = viewModelScope.launch {
+            geminiAnalyst.streamAnalysis(topic, prompt, stamp).collect { state ->
+                _geminiState.value = state
+            }
+        }
     }
 
     fun computeLotPreview(

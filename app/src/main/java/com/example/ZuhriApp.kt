@@ -24,11 +24,16 @@ class ZuhriApp : Application() {
     override fun onCreate() {
         super.onCreate()
         AppHealthMonitor.installCrashHandler(filesDir)
-        val pruned = AppHealthMonitor.pruneStaleExportFiles(
-            listOf(File(cacheDir, "exports"), File(filesDir, "exports"))
-        )
-        if (pruned > 0) {
-            AppHealthMonitor.recordMaintenance(pruned)
+        val cacheExports = File(cacheDir, "exports")
+        val filesExports = File(filesDir, "exports")
+        Thread({
+            val pruned = AppHealthMonitor.pruneStaleExportFiles(listOf(cacheExports, filesExports))
+            if (pruned > 0) {
+                AppHealthMonitor.recordMaintenance(pruned)
+            }
+        }, "goldnote-startup-prune").apply {
+            isDaemon = true
+            start()
         }
         notifier = SignalNotifier(this)
         database = VaultDatabase.getInstance(this)

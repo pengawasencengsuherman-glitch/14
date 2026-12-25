@@ -68,7 +68,7 @@ object RelValSpreadEngine {
         val totalCostPerOz = spread + extraCostPerOzUsd.coerceAtLeast(0.0)
         val rawAtr14 = simpleAtr(candlesM15, 14)
         val atr14 = max(rawAtr14, 1.5)
-        val isMacroStale = macro.updatedAtMs <= 0L || (nowMs - macro.updatedAtMs) > 25L * 60_000L
+        val isMacroStale = macro.updatedAtMs <= 0L || (nowMs - macro.updatedAtMs) > 20L * 60_000L
 
         val lookback = 96.coerceAtMost(candlesM15.size - 1)
         val xauRecentPct = if (lookback >= 16 && entry.isFinite() && entry > 0.0) {
@@ -194,7 +194,7 @@ object RelValSpreadEngine {
             netRr >= MIN_NET_RR
 
         val summary = when {
-            isMacroStale -> "RELVAL-G data makro usang (>25 mnt) — menunggu sinkronisasi lintas aset."
+            isMacroStale -> "RELVAL-G data makro usang (>20 mnt) — menunggu sinkronisasi lintas aset."
             !isOnline -> "RELVAL-G menunggu data lintas aset (XAG/DXY/US10Y/basis belum mencukupi)."
             !isAlive -> "RELVAL-G tertahan: volatilitas emas terlalu sepi."
             posCount > 0 && negCount > 0 -> "RELVAL-G netral: spread lintas aset saling bertentangan ($posCount bull vs $negCount bear)."

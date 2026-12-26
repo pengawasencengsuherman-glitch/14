@@ -40,6 +40,78 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache Robolectric API 36 runtime jar
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-api36-16-robolectric-13921718-i7
+
+      - name: Pre-fetch and verify Robolectric API 36 runtime jar
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="16-robolectric-13921718-i7"
+          ARTIFACT="android-all-instrumented-${VERSION}"
+          REL_PATH="org/robolectric/android-all-instrumented/${VERSION}"
+          TARGET_DIR="${HOME}/.m2/repository/${REL_PATH}"
+          EXPECTED_JAR_SHA512="0576318b89abb0a1c9a760a61bb68ccd2d509b33164b8265d6b1fb587a4b7629e1e805b6c7f8fbefab94fc03c8db8100b1d4856a32728803c242d2677aa7ec76"
+          EXPECTED_POM_SHA512="1638998c677480fb21c074cc66ce286123f581b6c6a9c7b82fdc13f2b1f3ae806bcadb790c8fb73c2606e63bcef71ef9e26c75e874bf94a02caf028a098333d6"
+          MIRRORS=(
+            "https://maven-central.storage-download.googleapis.com/maven2"
+            "https://repo.maven.apache.org/maven2"
+            "https://repo1.maven.org/maven2"
+          )
+
+          mkdir -p "${TARGET_DIR}"
+
+          download_file() {
+            local filename="$1"
+            local dest="${TARGET_DIR}/${filename}"
+            local tmp="${dest}.tmp"
+            for mirror in "${MIRRORS[@]}"; do
+              local url="${mirror}/${REL_PATH}/${filename}"
+              echo "Downloading ${url}"
+              if curl --fail --location --http1.1 --silent --show-error \
+                --retry 5 --retry-delay 5 --retry-all-errors \
+                --connect-timeout 20 --max-time 300 \
+                --output "${tmp}" "${url}"; then
+                mv -f "${tmp}" "${dest}"
+                return 0
+              fi
+              rm -f "${tmp}"
+            done
+            echo "ERROR: Gagal mengunduh ${filename} dari semua mirror Maven"
+            return 1
+          }
+
+          verify_sha512() {
+            local file="$1"
+            local expected="$2"
+            local sha_file="$3"
+            test -s "${file}" || return 1
+            test -s "${sha_file}" || return 1
+            local actual
+            actual="$(sha512sum "${file}" | awk '{print tolower($1)}')"
+            local from_file
+            from_file="$(awk '{print tolower($1)}' "${sha_file}")"
+            [ "${actual}" = "${expected}" ] && [ "${from_file}" = "${expected}" ]
+          }
+
+          if ! verify_sha512 "${TARGET_DIR}/${ARTIFACT}.pom" "${EXPECTED_POM_SHA512}" "${TARGET_DIR}/${ARTIFACT}.pom.sha512"; then
+            download_file "${ARTIFACT}.pom.sha512"
+            download_file "${ARTIFACT}.pom"
+            verify_sha512 "${TARGET_DIR}/${ARTIFACT}.pom" "${EXPECTED_POM_SHA512}" "${TARGET_DIR}/${ARTIFACT}.pom.sha512"
+          fi
+
+          if ! verify_sha512 "${TARGET_DIR}/${ARTIFACT}.jar" "${EXPECTED_JAR_SHA512}" "${TARGET_DIR}/${ARTIFACT}.jar.sha512"; then
+            download_file "${ARTIFACT}.jar.sha512"
+            download_file "${ARTIFACT}.jar"
+            verify_sha512 "${TARGET_DIR}/${ARTIFACT}.jar" "${EXPECTED_JAR_SHA512}" "${TARGET_DIR}/${ARTIFACT}.jar.sha512"
+          fi
+
+          ls -lh "${TARGET_DIR}"
+          echo "ROBOLECTRIC API 36 VERIFIED OK"
+
       - name: Generate ephemeral signing keystore in RUNNER_TEMP
         shell: bash
         run: |
@@ -115,6 +187,15 @@ jobs:
         shell: bash
         run: |
           rm -f "${RUNNER_TEMP}/ephemeral-upload.jks"
+
+      - name: Upload unit test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report
+          if-no-files-found: ignore
+          retention-days: 7
+          path: app/build/reports/tests/testDebugUnitTest/
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4

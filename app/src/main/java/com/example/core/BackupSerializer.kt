@@ -258,14 +258,10 @@ object BackupSerializer {
     private fun requireIntInRange(obj: JSONObject, key: String, min: Int, max: Int): Int? {
         if (!obj.has(key) || obj.isNull(key)) return null
         val raw = obj.opt(key)
-        val v = when (raw) {
-            is Number -> {
-                val d = raw.toDouble()
-                if (!d.isFinite() || d % 1.0 != 0.0) return null
-                d.toInt()
-            }
-            else -> return null
-        }
+        if (raw !is Number) return null
+        val d = raw.toDouble()
+        if (!d.isFinite() || d % 1.0 != 0.0) return null
+        val v = d.toInt()
         if (v < min || v > max) return null
         return v
     }

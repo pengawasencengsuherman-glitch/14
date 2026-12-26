@@ -105,16 +105,40 @@ class SignalAccuracyAnalyzerTest {
         }
         val matrix = SignalAccuracyAnalyzer.buildRegimeSessionMatrix(trades, "OOS")
         assertEquals(3, matrix.cells.size)
-        assertNotNull(matrix.bestCell)
-        assertNotNull(matrix.worstAvoidCell)
-        assertEquals("TREND", matrix.bestCell!!.regime)
-        assertEquals("OVERLAP", matrix.bestCell!!.session)
-        assertEquals("HIDUP", matrix.bestCell!!.status)
-        assertEquals("CHOPPY", matrix.worstAvoidCell!!.regime)
-        assertEquals("ASIA", matrix.worstAvoidCell!!.session)
-        assertEquals("HINDARI", matrix.worstAvoidCell!!.status)
+        val best = matrix.bestCell
+        val worst = matrix.worstAvoidCell
+        assertNotNull(best)
+        assertNotNull(worst)
+        assertEquals("TREND", best?.regime)
+        assertEquals("OVERLAP", best?.session)
+        assertEquals("HIDUP", best?.status)
+        assertEquals("CHOPPY", worst?.regime)
+        assertEquals("ASIA", worst?.session)
+        assertEquals("HINDARI", worst?.status)
         val smallCell = matrix.cells.first { it.regime == "RANGE" && it.session == "NY" }
         assertEquals("KURANG", smallCell.status)
+    }
+
+    @Test
+    fun appHealthMonitor_redactsTokensKeysAndPathsInCrashSummary() {
+        val redacted = AppHealthMonitor.redactSensitive(
+            "HTTP fail api_key=AIzaSyDummySecretKey1234567890 token=abc999 path=/data/user/0/com.aistudio.zuhrixau/files/secret.json"
+        )
+        assertTrue(redacted.contains("[REDACTED]"))
+        assertTrue(redacted.contains("[APP_DIR]"))
+        assertTrue(!redacted.contains("AIzaSyDummySecretKey1234567890"))
+        assertTrue(!redacted.contains("abc999"))
+    }
+
+    @Test
+    fun analyzeMaeMfe_ignoresNonFiniteValuesAndZeroBarTradesSafely() {
+        val bad = listOf(
+            makeTrade(1.0, Double.NaN, 1.0),
+            makeTrade(-1.0, Double.POSITIVE_INFINITY, -0.5)
+        )
+        val res = SignalAccuracyAnalyzer.analyzeMaeMfe(bad, "BAD")
+        assertEquals(0, res.sampleTrades)
+        assertEquals("KURANG", res.verdict)
     }
 
     @Test

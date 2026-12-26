@@ -71,21 +71,44 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Verify APK integrity (SHA-256 and apksigner)
+      - name: Verify APK integrity (apksigner, SHA-256, and mapping.*)
         shell: bash
         run: |
           set -euo pipefail
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
-          test -f "${APK_PATH}"
-          sha256sum "${APK_PATH}" > release-sha256.txt
-          sha256sum -c release-sha256.txt
-          cat release-sha256.txt
+          test -s "${APK_PATH}"
 
           BUILD_TOOLS_DIR="$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)"
           "${BUILD_TOOLS_DIR}/apksigner" verify --verbose --print-certs "${APK_PATH}" > apksigner-report.txt
           test -s apksigner-report.txt
           cat apksigner-report.txt
-          ls -la app/build/outputs/mapping/release/mapping.*
+
+          sha256sum "${APK_PATH}" > release-sha256.txt
+          test -s release-sha256.txt
+          sha256sum -c release-sha256.txt
+          cat release-sha256.txt
+
+          shopt -s nullglob
+          MAPPING_FILES=(app/build/outputs/mapping/release/mapping.*)
+          shopt -u nullglob
+          if [ "${#MAPPING_FILES[@]}" -eq 0 ]; then
+            echo "ERROR: Tidak ada file mapping.* di app/build/outputs/mapping/release/"
+            exit 1
+          fi
+          HAS_NON_EMPTY_MAPPING=0
+          for mf in "${MAPPING_FILES[@]}"; do
+            if [ -s "${mf}" ]; then
+              HAS_NON_EMPTY_MAPPING=1
+              echo "MAPPING OK: ${mf} ($(wc -c < "${mf}") bytes)"
+            fi
+          done
+          if [ "${HAS_NON_EMPTY_MAPPING}" -eq 0 ]; then
+            echo "ERROR: Semua file mapping.* berukuran 0 byte"
+            exit 1
+          fi
+          echo "APK OK: ${APK_PATH} ($(wc -c < "${APK_PATH}") bytes)"
+          echo "SHA OK: release-sha256.txt ($(wc -c < release-sha256.txt) bytes)"
+          echo "APKSIGNER OK: apksigner-report.txt ($(wc -c < apksigner-report.txt) bytes)"
 
       - name: Cleanup ephemeral keystore
         if: always()

@@ -97,14 +97,24 @@ object AppHealthMonitor {
     fun recordCrash(throwable: Throwable, threadName: String = "unknown", nowMs: Long = System.currentTimeMillis()) {
         val sw = StringWriter()
         throwable.printStackTrace(PrintWriter(sw))
-        val header = "[ts=$nowMs thread=$threadName] ${throwable.javaClass.simpleName}: ${throwable.message.orEmpty()}\n"
-        val body = (header + sw.toString()).take(MAX_CRASH_BYTES)
+        val safeMsg = redactSensitive(throwable.message.orEmpty())
+        val safeStack = redactSensitive(sw.toString())
+        val header = "[ts=$nowMs thread=$threadName] ${throwable.javaClass.simpleName}: $safeMsg\n"
+        val body = (header + safeStack).take(MAX_CRASH_BYTES)
         lastCrashTimestampMs.set(nowMs)
-        lastCrashSummary = "${throwable.javaClass.simpleName}: ${throwable.message.orEmpty().ifBlank { "tanpa pesan" }}".take(220)
+        lastCrashSummary = "${throwable.javaClass.simpleName}: ${safeMsg.ifBlank { "tanpa pesan" }}".take(220)
         storageDir?.let { dir ->
             atomicWriteText(File(dir, CRASH_LOG_FILE), body)
         }
         persistStateSync(storageDir)
+    }
+
+    internal fun redactSensitive(input: String): String {
+        if (input.isBlank()) return ""
+        return input
+            .replace(Regex("AIza[0-9A-Za-z_-]{16,}"), "[REDACTED_KEY]")
+            .replace(Regex("(?i)(api[_-]?key|token|secret|password|authorization)\\s*[:=]\\s*[^\\s,&]+"), "$1=[REDACTED]")
+            .replace(Regex("/data/(?:user|data)/[^\\s:]+"), "[APP_DIR]")
     }
 
     fun clearCrashLog() {

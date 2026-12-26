@@ -61,7 +61,10 @@ import com.example.core.LotCalculationResult
 import com.example.core.MarketSessionClock
 import com.example.core.MonteCarloResult
 import com.example.core.ResonanceMismatchResult
+import com.example.core.SignalAccuracyAnalyzer
 import com.example.core.SignalDirection
+import com.example.core.TradingSignal
+import com.example.ui.components.AccuracyDiagnosticsSection
 import com.example.ui.components.MetricCell
 import com.example.ui.components.MonteCarloFanChart
 import com.example.ui.components.SectionHeader
@@ -101,6 +104,7 @@ fun CalculatorScreen(
     useAtrTrailForBacktest: Boolean = true,
     isRunningBacktest: Boolean,
     hypothesisHistory: List<BacktestHypothesisRecord> = emptyList(),
+    signals: List<TradingSignal> = emptyList(),
     resonance: ResonanceMismatchResult,
     onComputeLot: (Double, Double, Double, Double, Double, Double, Double, Double, Double, Double) -> LotCalculationResult,
     onRunMonteCarlo: (Double, Double, Double, Double, Int) -> Unit,
@@ -838,6 +842,19 @@ fun CalculatorScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(backtestReport.note, style = MaterialTheme.typography.labelSmall, color = AmberGate)
                 }
+            }
+        }
+
+        if (backtestReport != null && backtestReport.barsTested > 0) {
+            item {
+                val driftReport = remember(signals, backtestReport.outOfSampleRow) {
+                    SignalAccuracyAnalyzer.evaluateShadowDrift(signals, backtestReport.outOfSampleRow)
+                }
+                AccuracyDiagnosticsSection(
+                    maeMfe = backtestReport.maeMfeSummary,
+                    matrix = backtestReport.regimeSessionMatrix,
+                    drift = driftReport
+                )
             }
         }
 

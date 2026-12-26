@@ -89,7 +89,11 @@ data class BacktestTradeRecord(
     val exitReason: String,
     val rawNetR: Double,
     val beProtectedNetR: Double,
-    val barsHeld: Int
+    val barsHeld: Int,
+    val maeR: Double = 0.0,
+    val mfeR: Double = 0.0,
+    val regimeLabel: String = "",
+    val sessionLabel: String = ""
 )
 
 @Immutable
@@ -128,7 +132,9 @@ data class BacktestReport(
     val corePairSummary: String = "",
     val leaderboardEntries: List<EngineLeaderboardEntry> = emptyList(),
     val exitModeLabel: String = "Fixed TP1",
-    val dailySwapUsdPerOz: Double = 0.0
+    val dailySwapUsdPerOz: Double = 0.0,
+    val maeMfeSummary: MaeMfeSummary? = null,
+    val regimeSessionMatrix: RegimeSessionMatrix? = null
 )
 
 enum class BacktestPreset(
@@ -174,7 +180,9 @@ object BacktestEngine {
         val netR: Double,
         val barsHeld: Int,
         val costR: Double,
-        val exitReason: String
+        val exitReason: String,
+        val maeR: Double = 0.0,
+        val mfeR: Double = 0.0
     )
 
     fun run(
@@ -351,6 +359,8 @@ object BacktestEngine {
             if (onlyPrimeSessions && barSession != MarketSession.LONDON_KILLZONE && barSession != MarketSession.NY_LATE_DRAIN) {
                 continue
             }
+            val barRegimeLabel = SignalAccuracyAnalyzer.classifyBarRegime(sortedM15, i)
+            val barSessionLabel = SignalAccuracyAnalyzer.compactSessionLabel(barSession)
 
             val extraCostPerOz = slippageUsd + commissionPerOzUsd
             val barSpreadUsd = if (isRolloverWindow) spreadUsd * 1.8 else spreadUsd
@@ -420,7 +430,11 @@ object BacktestEngine {
                             exitReason = raw.exitReason,
                             rawNetR = raw.netR,
                             beProtectedNetR = be.netR,
-                            barsHeld = raw.barsHeld
+                            barsHeld = raw.barsHeld,
+                            maeR = raw.maeR,
+                            mfeR = raw.mfeR,
+                            regimeLabel = barRegimeLabel,
+                            sessionLabel = barSessionLabel
                         )
                     )
                 }
@@ -546,7 +560,11 @@ object BacktestEngine {
                                         exitReason = raw.exitReason,
                                         rawNetR = raw.netR,
                                         beProtectedNetR = be.netR,
-                                        barsHeld = raw.barsHeld
+                                        barsHeld = raw.barsHeld,
+                                        maeR = raw.maeR,
+                                        mfeR = raw.mfeR,
+                                        regimeLabel = barRegimeLabel,
+                                        sessionLabel = barSessionLabel
                                     )
                                 )
                             }
@@ -692,7 +710,9 @@ object BacktestEngine {
             exhaustionSkippedBars = exhaustionSkippedBars,
             medianConsensusGeometry = true,
             corePairRow = coreRow,
-            corePairSummary = coreSummary
+            corePairSummary = coreSummary,
+            maeMfeSummary = SignalAccuracyAnalyzer.analyzeMaeMfe(stressScope, stressLabel),
+            regimeSessionMatrix = SignalAccuracyAnalyzer.buildRegimeSessionMatrix(stressScope, stressLabel)
         )
     }
 
@@ -715,12 +735,12 @@ object BacktestEngine {
     }
 
     fun toTradesCsv(report: BacktestReport): String = buildString {
-        appendLine("engine,segment,open_ts_ms,close_ts_ms,dir,entry,sl,tp1,spread_usd,slippage_usd,comm_usd,cost_r,exit_reason,raw_net_r,be_net_r,bars_held")
+        appendLine("engine,segment,open_ts_ms,close_ts_ms,dir,entry,sl,tp1,spread_usd,slippage_usd,comm_usd,cost_r,exit_reason,raw_net_r,be_net_r,bars_held,mae_r,mfe_r,regime,session")
         report.trades.forEach { t ->
             appendLine(
                 String.format(
                     Locale.US,
-                    "%s,%s,%d,%d,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.4f,%s,%.4f,%.4f,%d",
+                    "%s,%s,%d,%d,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.4f,%s,%.4f,%.4f,%d,%.3f,%.3f,%s,%s",
                     t.engineName.replace(",", " "),
                     t.segment,
                     t.openTsMs,
@@ -736,7 +756,11 @@ object BacktestEngine {
                     t.exitReason,
                     t.rawNetR,
                     t.beProtectedNetR,
-                    t.barsHeld
+                    t.barsHeld,
+                    t.maeR,
+                    t.mfeR,
+                    t.regimeLabel,
+                    t.sessionLabel
                 )
             )
         }
@@ -844,6 +868,8 @@ object BacktestEngine {
             .put("corePairRow", report.corePairRow?.let(::rowToJson) ?: JSONObject.NULL)
             .put("inSampleRow", report.inSampleRow?.let(::rowToJson) ?: JSONObject.NULL)
             .put("outOfSampleRow", report.outOfSampleRow?.let(::rowToJson) ?: JSONObject.NULL)
+            .put("maeMfe", report.maeMfeSummary?.let(SignalAccuracyAnalyzer::maeMfeToJson) ?: JSONObject.NULL)
+            .put("regimeSessionMatrix", report.regimeSessionMatrix?.let(SignalAccuracyAnalyzer::matrixToJson) ?: JSONObject.NULL)
             .toString(2)
     }
 
@@ -1064,6 +1090,8 @@ object BacktestEngine {
         var currentSl = sl
         var movedToBe = false
         var prevTsMs = openBarTsMs
+        var maxFavR = 0.0
+        var maxAdvR = 0.0
 
         for (idx in futureBars.indices) {
             val b = futureBars[idx]
@@ -1075,20 +1103,27 @@ object BacktestEngine {
                     netR = exitR,
                     barsHeld = idx,
                     costR = costR,
-                    exitReason = "GAP_EXIT"
+                    exitReason = "GAP_EXIT",
+                    maeR = maxAdvR,
+                    mfeR = maxFavR
                 )
             }
             prevTsMs = b.timestampMs
 
             val exitHigh = b.high
             val exitLow = b.low
+            val barFavR = if (dir == ApexDirection.BUY) (exitHigh - entry) / slDist else (entry - exitLow) / slDist
+            val barAdvR = if (dir == ApexDirection.BUY) (entry - exitLow) / slDist else (exitHigh - entry) / slDist
+            if (barFavR > maxFavR) maxFavR = barFavR
+            if (barAdvR > maxAdvR) maxAdvR = barAdvR
+
             val hitSl = if (dir == ApexDirection.BUY) exitLow <= currentSl else exitHigh >= currentSl
             val hitTp = if (dir == ApexDirection.BUY) exitHigh >= tp1 else exitLow <= tp1
             if (hitSl) {
-                return if (movedToBe) SimOutcome(-costR, idx + 1, costR, "BE")
-                else SimOutcome(-(1.0 + costR), idx + 1, costR, "SL")
+                return if (movedToBe) SimOutcome(-costR, idx + 1, costR, "BE", maxAdvR.coerceAtLeast(0.0), maxFavR)
+                else SimOutcome(-(1.0 + costR), idx + 1, costR, "SL", maxAdvR.coerceAtLeast(1.0), maxFavR)
             }
-            if (hitTp) return SimOutcome(rewardR - costR, idx + 1, costR, "TP1")
+            if (hitTp) return SimOutcome(rewardR - costR, idx + 1, costR, "TP1", maxAdvR, maxFavR.coerceAtLeast(rewardR))
             if (enableBeAtOneR && !movedToBe) {
                 val oneRPrice = if (dir == ApexDirection.BUY) entry + slDist else entry - slDist
                 val hitOneR = if (dir == ApexDirection.BUY) exitHigh >= oneRPrice else exitLow <= oneRPrice
@@ -1105,7 +1140,9 @@ object BacktestEngine {
             netR = exitR,
             barsHeld = futureBars.size,
             costR = costR,
-            exitReason = "TIME_STOP"
+            exitReason = "TIME_STOP",
+            maeR = maxAdvR,
+            mfeR = maxFavR
         )
     }
 

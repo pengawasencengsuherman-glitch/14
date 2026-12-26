@@ -479,6 +479,7 @@ private fun TabContentArea(
             isRunningBacktest = isRunningBacktest,
             resonance = resonance,
             hypothesisHistory = hypothesisHistory,
+            signals = signals,
             onComputeLot = viewModel::computeLotPreview,
             onRunMonteCarlo = viewModel::runMonteCarlo,
             onSelectBacktestPreset = viewModel::selectBacktestPreset,

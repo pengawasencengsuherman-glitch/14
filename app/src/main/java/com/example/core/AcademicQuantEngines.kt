@@ -363,7 +363,14 @@ object AcademicQuantEngines {
  */
 object AllEnginesRecap {
 
-    private data class SimRes(val netR: Double, val costR: Double, val barsHeld: Int, val reason: String)
+    private data class SimRes(
+        val netR: Double,
+        val costR: Double,
+        val barsHeld: Int,
+        val reason: String,
+        val maeR: Double = 0.0,
+        val mfeR: Double = 0.0
+    )
 
     private class Accum(val name: String) {
         var busyUntilIdx = -1
@@ -655,7 +662,11 @@ object AllEnginesRecap {
                             exitReason = res.reason,
                             rawNetR = res.netR,
                             beProtectedNetR = res.netR,
-                            barsHeld = res.barsHeld
+                            barsHeld = res.barsHeld,
+                            maeR = res.maeR,
+                            mfeR = res.mfeR,
+                            regimeLabel = SignalAccuracyAnalyzer.classifyBarRegime(sorted, i),
+                            sessionLabel = SignalAccuracyAnalyzer.compactSessionLabel(MarketSessionClock.currentSession(sorted[eb].timestampMs))
                         )
                     )
                 }
@@ -701,7 +712,17 @@ object AllEnginesRecap {
             consensusRowName = "Konsensus V3 ≥2/3",
             gapClosedCount = gapCount,
             exitModeLabel = mode,
-            dailySwapUsdPerOz = max(0.0, dailySwapUsdPerOz)
+            dailySwapUsdPerOz = max(0.0, dailySwapUsdPerOz),
+            maeMfeSummary = SignalAccuracyAnalyzer.analyzeMaeMfe(
+                tradeLog.filter { it.engineName == "Konsensus V3 ≥2/3" && it.segment == "OOS" }
+                    .ifEmpty { tradeLog.filter { it.engineName == "Konsensus V3 ≥2/3" } },
+                if (tradeLog.any { it.engineName == "Konsensus V3 ≥2/3" && it.segment == "OOS" }) "OOS V3" else "V3"
+            ),
+            regimeSessionMatrix = SignalAccuracyAnalyzer.buildRegimeSessionMatrix(
+                tradeLog.filter { it.engineName == "Konsensus V3 ≥2/3" && it.segment == "OOS" }
+                    .ifEmpty { tradeLog.filter { it.engineName == "Konsensus V3 ≥2/3" } },
+                if (tradeLog.any { it.engineName == "Konsensus V3 ≥2/3" && it.segment == "OOS" }) "OOS V3" else "V3"
+            )
         )
         val returnsByEngine = mapOf(
             ewmacAcc.name to ewmacAcc.nets.toList(),
@@ -1036,7 +1057,15 @@ object AllEnginesRecap {
             consensusRowName = "Konsensus V3 ≥2/3",
             leaderboardEntries = recap.entries,
             exitModeLabel = recap.exitModeLabel,
-            dailySwapUsdPerOz = recap.dailySwapUsdPerOz
+            dailySwapUsdPerOz = recap.dailySwapUsdPerOz,
+            maeMfeSummary = SignalAccuracyAnalyzer.analyzeMaeMfe(
+                recap.trades.filter { it.segment == "OOS" }.ifEmpty { recap.trades },
+                if (recap.trades.any { it.segment == "OOS" }) "OOS 17-Mesin" else "17-Mesin"
+            ),
+            regimeSessionMatrix = SignalAccuracyAnalyzer.buildRegimeSessionMatrix(
+                recap.trades.filter { it.segment == "OOS" }.ifEmpty { recap.trades },
+                if (recap.trades.any { it.segment == "OOS" }) "OOS 17-Mesin" else "17-Mesin"
+            )
         )
     }
 
@@ -1084,6 +1113,8 @@ object AllEnginesRecap {
         }
         val endIdx = min(sorted.lastIndex, eb + maxBarsToHold)
         var peak = entryMid
+        var maxFavR = 0.0
+        var maxAdvR = 0.0
         var daysCrossed = 0
         var lastUtcDay = sorted[eb].timestampMs / DAY_MS
 
@@ -1092,7 +1123,7 @@ object AllEnginesRecap {
             val extraR = (extraCostUsd + swapCost) / max(risk, 0.01)
             val effCostR = ((halfEntrySpread + exitSpread / 2.0) + extraCostUsd + swapCost) / max(risk, 0.01)
             val rawR = ((exitFill - entryFill) * dirInt) / risk
-            return SimRes((rawR - extraR) * size, effCostR * size, barsHeld, reason)
+            return SimRes((rawR - extraR) * size, effCostR * size, barsHeld, reason, maxAdvR, maxFavR)
         }
 
         for (j in eb..endIdx) {
@@ -1115,6 +1146,10 @@ object AllEnginesRecap {
                 val bidOpen = b.open - halfExitSpread
                 val bidLow = b.low - halfExitSpread
                 val bidHigh = b.high - halfExitSpread
+                val fav = (bidHigh - entryFill) / risk
+                val adv = (entryFill - bidLow) / risk
+                if (fav > maxFavR) maxFavR = fav
+                if (adv > maxAdvR) maxAdvR = adv
                 if (bidOpen <= sl) return finish(bidOpen, j - eb, "SL_GAP", barSpread)
                 if (bidLow <= sl) return finish(sl, j - eb, "SL", barSpread)
                 if (tp != null && bidOpen >= tp) return finish(bidOpen, j - eb, "TP_GAP", barSpread)
@@ -1128,6 +1163,10 @@ object AllEnginesRecap {
                 val askOpen = b.open + halfExitSpread
                 val askHigh = b.high + halfExitSpread
                 val askLow = b.low + halfExitSpread
+                val fav = (entryFill - askLow) / risk
+                val adv = (askHigh - entryFill) / risk
+                if (fav > maxFavR) maxFavR = fav
+                if (adv > maxAdvR) maxAdvR = adv
                 if (askOpen >= sl) return finish(askOpen, j - eb, "SL_GAP", barSpread)
                 if (askHigh >= sl) return finish(sl, j - eb, "SL", barSpread)
                 if (tp != null && askOpen <= tp) return finish(askOpen, j - eb, "TP_GAP", barSpread)

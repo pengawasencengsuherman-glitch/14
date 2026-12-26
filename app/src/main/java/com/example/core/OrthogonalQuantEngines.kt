@@ -463,7 +463,9 @@ object OrthogonalQuantBacktest {
         val netR: Double,
         val costR: Double,
         val barsHeld: Int,
-        val exitReason: String
+        val exitReason: String,
+        val maeR: Double = 0.0,
+        val mfeR: Double = 0.0
     )
 
     private class Accum(val name: String) {
@@ -776,7 +778,11 @@ object OrthogonalQuantBacktest {
                             exitReason = res.exitReason,
                             rawNetR = res.netR,
                             beProtectedNetR = res.netR,
-                            barsHeld = res.barsHeld
+                            barsHeld = res.barsHeld,
+                            maeR = res.maeR,
+                            mfeR = res.mfeR,
+                            regimeLabel = SignalAccuracyAnalyzer.classifyBarRegime(sorted, i),
+                            sessionLabel = SignalAccuracyAnalyzer.compactSessionLabel(MarketSessionClock.currentSession(entryBar.timestampMs))
                         )
                     )
                 }
@@ -834,7 +840,17 @@ object OrthogonalQuantBacktest {
             oosGatePassed = oosPassed,
             consensusRowName = consName,
             closeBeforeGap = gapThresholdMs > 0L,
-            gapClosedCount = gapClosedCount
+            gapClosedCount = gapClosedCount,
+            maeMfeSummary = SignalAccuracyAnalyzer.analyzeMaeMfe(
+                tradeLog.filter { it.engineName == consName && it.segment == "OOS" }
+                    .ifEmpty { tradeLog.filter { it.engineName == consName } },
+                if (tradeLog.any { it.engineName == consName && it.segment == "OOS" }) "OOS V2" else "V2"
+            ),
+            regimeSessionMatrix = SignalAccuracyAnalyzer.buildRegimeSessionMatrix(
+                tradeLog.filter { it.engineName == consName && it.segment == "OOS" }
+                    .ifEmpty { tradeLog.filter { it.engineName == consName } },
+                if (tradeLog.any { it.engineName == consName && it.segment == "OOS" }) "OOS V2" else "V2"
+            )
         )
         val returnsByEngine = accums.mapValues { (_, acc) -> acc.nets.toList() } + (consName to consAcc.nets.toList())
         val splitsByEngine = accums.mapValues { (_, acc) -> acc.toDirectionalSplit() } + (consName to consAcc.toDirectionalSplit())
@@ -874,6 +890,8 @@ object OrthogonalQuantBacktest {
         }
         val endIdx = min(sorted.lastIndex, entryBarIdx + maxBarsToHold)
         var peak = entryMid
+        var maxFavR = 0.0
+        var maxAdvR = 0.0
         var daysCrossed = 0
         var lastUtcDay = sorted[entryBarIdx].timestampMs / DAY_MS
 
@@ -882,7 +900,7 @@ object OrthogonalQuantBacktest {
             val totalExtraR = (extraCostUsd + swapCost) / max(risk, 0.01)
             val effectiveCostR = ((halfEntrySpread + exitSpread / 2.0) + extraCostUsd + swapCost) / max(risk, 0.01)
             val rawR = ((exitFill - entryFill) * dirInt) / risk
-            return SimResult(rawR - totalExtraR, effectiveCostR, barsHeld, reason)
+            return SimResult(rawR - totalExtraR, effectiveCostR, barsHeld, reason, maxAdvR, maxFavR)
         }
 
         for (j in entryBarIdx..endIdx) {
@@ -905,6 +923,10 @@ object OrthogonalQuantBacktest {
                 val bidOpen = b.open - halfExitSpread
                 val bidLow = b.low - halfExitSpread
                 val bidHigh = b.high - halfExitSpread
+                val fav = (bidHigh - entryFill) / risk
+                val adv = (entryFill - bidLow) / risk
+                if (fav > maxFavR) maxFavR = fav
+                if (adv > maxAdvR) maxAdvR = adv
                 if (bidOpen <= sl) return finish(bidOpen, j - entryBarIdx, "SL_GAP", barSpread)
                 if (bidLow <= sl) return finish(sl, j - entryBarIdx, "SL", barSpread)
                 if (tp != null && bidOpen >= tp) return finish(bidOpen, j - entryBarIdx, "TP_GAP", barSpread)
@@ -918,6 +940,10 @@ object OrthogonalQuantBacktest {
                 val askOpen = b.open + halfExitSpread
                 val askHigh = b.high + halfExitSpread
                 val askLow = b.low + halfExitSpread
+                val fav = (entryFill - askLow) / risk
+                val adv = (askHigh - entryFill) / risk
+                if (fav > maxFavR) maxFavR = fav
+                if (adv > maxAdvR) maxAdvR = adv
                 if (askOpen >= sl) return finish(askOpen, j - entryBarIdx, "SL_GAP", barSpread)
                 if (askHigh >= sl) return finish(sl, j - entryBarIdx, "SL", barSpread)
                 if (tp != null && askOpen <= tp) return finish(askOpen, j - entryBarIdx, "TP_GAP", barSpread)
